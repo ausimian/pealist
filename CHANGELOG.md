@@ -1,5 +1,7 @@
 # Changelog
 
+<!-- %% CHANGELOG_ENTRIES %% -->
+
 ## 0.2.2 - 07 Mar 2025
 
 - Avoid squashing spaces

@@ -1,0 +1,14 @@
+name = "bytes_postlude"
+version = "0.1.0"
+defaultTargets = ["BytesProofs"]
+
+[[require]]
+name = "Lynx"
+path = "../../../deps/lynx/Lean"
+
+[[lean_lib]]
+name = "Elixir"
+srcDir = "../../../tmp/Pealist.BytesLawsTest/laws-Pealist-bplist00-128-bit-integer-and-big-endian-byte-packing"
+
+[[lean_lib]]
+name = "BytesProofs"

@@ -1,70 +1,109 @@
-defmodule Pealist.Mixfile do
+defmodule Pealist.MixProject do
   use Mix.Project
+
+  @version "0.2.2"
+  @source_url "https://github.com/ausimian/pealist"
 
   def project do
     [
       app: :pealist,
-      version: version(),
-      description: "Parsing support for Apple's property list formats",
-      elixir: "~> 1.15",
-      build_embedded: Mix.env() == :prod,
+      version: System.get_env("VERSION_OVERRIDE", @version),
+      elixir: "~> 1.18",
       start_permanent: Mix.env() == :prod,
+      consolidate_protocols: Mix.env() not in [:test, :laws],
+      description:
+        "Pure Elixir encoder/decoder for Apple Property List (bplist00 binary and plist 1.0 XML) formats, with Lean 4 kernel-verified laws via Lynx.",
       package: package(),
+      docs: docs(),
       deps: deps(),
-      docs: docs()
+      aliases: aliases()
     ]
+  end
+
+  def cli do
+    [
+      preferred_envs: [
+        precommit: :test,
+        "test.laws": :laws,
+        "laws.ide": :laws
+      ]
+    ]
+  end
+
+  def application do
+    [extra_applications: [:logger]]
   end
 
   defp deps do
     [
+      {:lynx, "~> 0.3.0", only: :laws},
+      {:credo, "~> 1.7", only: [:dev, :test], runtime: false},
+      {:dialyxir, "~> 1.4", only: [:dev, :test], runtime: false},
       {:ex_doc, ">= 0.0.0", only: :dev, runtime: false},
-      {:dialyxir, "~> 1.4", only: :dev, runtime: false}
+      {:publisho, "~> 1.0", only: :dev, runtime: false}
+    ]
+  end
+
+  defp aliases do
+    [
+      precommit: [
+        "compile --warnings-as-errors",
+        "format --check-formatted",
+        "credo --strict",
+        "test"
+      ],
+      "test.laws": [&run_laws/1],
+      "laws.ide": [&laws_ide/1]
+    ]
+  end
+
+  defp package do
+    [
+      licenses: ["MIT"],
+      links: %{"GitHub" => @source_url},
+      files: ~w(lib .formatter.exs mix.exs README.md LICENSE.md CHANGELOG.md)
     ]
   end
 
   defp docs do
     [
       main: "readme",
-      source_url: "https://github.com/ausimian/pealist",
-      source_ref: "#{version()}",
-      extras: ["LICENSE.md", "CHANGELOG.md", "README.md"]
+      extras: ["README.md", "CHANGELOG.md", "LICENSE.md"],
+      source_ref: @version,
+      source_url: @source_url
     ]
   end
 
-  def application do
-    [extra_applications: [:xmerl]]
-  end
+  defp run_laws(args) do
+    Mix.Task.run("app.start")
+    Application.ensure_all_started(:ex_unit)
+    Code.require_file("laws/test_helper.exs")
 
-  defp package do
-    [
-      licenses: ["MIT"],
-      links: %{
-        "GitHub" => "https://github.com/ausimian/pealist/tree/#{version()}"
-      }
-    ]
-  end
+    files =
+      case args do
+        [] -> Path.wildcard("laws/*_laws_test.exs") |> Enum.sort()
+        paths -> paths
+      end
 
-  defp version do
-    version_from_pkg() || version_from_github() || version_from_git() || "0.0.0"
-  end
+    Enum.each(files, &Code.require_file/1)
 
-  defp version_from_github do
-    if System.get_env("GITHUB_REF_TYPE") == "tag" do
-      System.get_env("GITHUB_REF_NAME")
+    case ExUnit.run() do
+      %{failures: 0} -> :ok
+      %{failures: n} -> Mix.raise("#{n} Lynx law suite(s) failed")
     end
   end
 
-  defp version_from_pkg do
-    if File.exists?("./hex_metadata.config") do
-      {:ok, info} = :file.consult("./hex_metadata.config")
-      Map.new(info)["version"]
-    end
-  end
+  defp laws_ide(_args) do
+    {_, 0} =
+      System.cmd("mix", ["test.laws"],
+        env: [{"MIX_ENV", "laws"}, {"LYNX_DEBUG", "olean"}],
+        into: IO.stream(:stdio, :line)
+      )
 
-  defp version_from_git do
-    case System.cmd("git", ["describe", "--dirty"], stderr_to_stdout: true) do
-      {version, 0} -> String.trim(version)
-      _ -> nil
+    for dir <- ~w[utf16 bytes base64 iso8601] do
+      path = Path.join(["laws", "postlude", dir])
+      IO.puts("Building Lake package #{path}...")
+      {_, 0} = System.cmd("lake", ["build"], cd: path, into: IO.stream(:stdio, :line))
     end
   end
 end

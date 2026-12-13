@@ -1,0 +1,14 @@
+name = "iso8601_postlude"
+version = "0.1.0"
+defaultTargets = ["Iso8601Proofs"]
+
+[[require]]
+name = "Lynx"
+path = "../../../deps/lynx/Lean"
+
+[[lean_lib]]
+name = "Elixir"
+srcDir = "../../../tmp/Pealist.Iso8601LawsTest/laws-Pealist-ISO-8601-proleptic-Gregorian-calendar"
+
+[[lean_lib]]
+name = "Iso8601Proofs"

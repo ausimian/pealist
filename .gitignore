@@ -2,7 +2,11 @@
 /doc
 /cover
 /deps
+/tmp
+/.elixir_ls
 erl_crash.dump
 *.ez
-
+.DS_Store
 .DS_STORE
+laws/postlude/*/.lake/
+laws/postlude/*/lake-manifest.json

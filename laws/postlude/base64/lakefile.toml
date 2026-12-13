@@ -1,0 +1,14 @@
+name = "base64_postlude"
+version = "0.1.0"
+defaultTargets = ["Base64Proofs"]
+
+[[require]]
+name = "Lynx"
+path = "../../../deps/lynx/Lean"
+
+[[lean_lib]]
+name = "Elixir"
+srcDir = "../../../tmp/Pealist.Base64LawsTest/laws-Pealist-RFC-4648-Base64-sextet-and-full-codec-invariants"
+
+[[lean_lib]]
+name = "Base64Proofs"

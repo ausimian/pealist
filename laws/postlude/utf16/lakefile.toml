@@ -1,0 +1,14 @@
+name = "utf16_postlude"
+version = "0.1.0"
+defaultTargets = ["Utf16Proofs"]
+
+[[require]]
+name = "Lynx"
+path = "../../../deps/lynx/Lean"
+
+[[lean_lib]]
+name = "Elixir"
+srcDir = "../../../tmp/Pealist.Utf16LawsTest/laws-Pealist-UTF-16BE-surrogate-pair,-whole-string,-and-ASCII-codecs"
+
+[[lean_lib]]
+name = "Utf16Proofs"
