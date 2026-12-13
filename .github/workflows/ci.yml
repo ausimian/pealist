@@ -43,7 +43,8 @@ jobs:
       - run: mix test
 
   laws:
-    runs-on: ubuntu-latest
+    # Pin to ubuntu-22.04 (glibc 2.35) until https://github.com/josevalim/lynx/issues/85 is fixed.
+    runs-on: ubuntu-22.04
     env:
       MIX_ENV: laws
     steps:
@@ -58,7 +59,7 @@ jobs:
             ~/.elan
             deps
             _build
-          key: mix-laws-${{ runner.os }}-${{ hashFiles('.tool-versions', 'lean-toolchain', 'mix.lock') }}
+          key: mix-laws-ubuntu-22.04-${{ hashFiles('.tool-versions', 'lean-toolchain', 'mix.lock') }}
       - name: Install elan (Lean 4)
         run: |
           if [ ! -x "$HOME/.elan/bin/elan" ]; then
