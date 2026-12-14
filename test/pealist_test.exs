@@ -209,6 +209,56 @@ defmodule PealistTest do
 
       assert {:error, {:invalid_xml_char, 0}} = Pealist.encode_xml(<<0>>)
     end
+
+    test "parse_xml_int edge cases and option validation" do
+      alias Pealist.Xml.Decode, as: XmlDecode
+
+      assert {:ok, 0} = XmlDecode.parse_xml_int("0")
+      assert {:ok, 0} = XmlDecode.parse_xml_int("-0")
+      assert {:ok, 0} = XmlDecode.parse_xml_int(" \t\r\n +0 \r\n\t ")
+      assert {:ok, 1} = XmlDecode.parse_xml_int("0x1")
+      assert {:ok, 255} = XmlDecode.parse_xml_int("0Xff")
+      assert {:ok, 0x123} = XmlDecode.parse_xml_int("0x123")
+      assert {:ok, -255} = XmlDecode.parse_xml_int("\t-0xFF\n")
+      assert {:ok, 999_999_999_999_999_999} = XmlDecode.parse_xml_int("999999999999999999")
+      assert {:ok, 1_000_000_000_000_000_000} = XmlDecode.parse_xml_int("1000000000000000000")
+
+      assert {:ok, -123_456_789_012_345_678_901_234_567_890} =
+               XmlDecode.parse_xml_int(" -123456789012345678901234567890 ")
+
+      assert {:ok, 0x0123456789ABCDEF0123456789ABCDEF} =
+               XmlDecode.parse_xml_int("0x0123456789abcdef0123456789ABCDEF")
+
+      assert {:ok, -0x1234567890ABCDEF1234567890ABCDEF} =
+               XmlDecode.parse_xml_int("-0x1234567890abcdef1234567890abcdef")
+
+      for bad <- [
+            "",
+            "   \t\n ",
+            "+",
+            "-",
+            "0x",
+            "0X",
+            "- 1",
+            "0x 1",
+            "12 34",
+            "+-5",
+            "0x1G",
+            String.duplicate("9", 100) <> "x",
+            "0x" <> String.duplicate("f", 100) <> "g"
+          ] do
+        assert {:error, {:invalid_integer, 4, "invalid <integer>"}} =
+                 XmlDecode.parse_xml_int(bad, 4)
+      end
+
+      assert_raise KeyError, fn ->
+        Pealist.decode("<plist><true/></plist>", unknown_opt: true)
+      end
+
+      assert_raise KeyError, fn ->
+        Pealist.encode(:xml, true, unknown_opt: true)
+      end
+    end
   end
 
   describe "Pealist.Encoder protocol & internal codecs" do

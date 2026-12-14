@@ -1,0 +1,18 @@
+name = "decode_xml_postlude"
+version = "0.1.0"
+defaultTargets = ["DecodeXmlProofs"]
+
+[[require]]
+name = "Lynx"
+path = "../../../deps/lynx/Lean"
+
+[[lean_lib]]
+name = "Erlang"
+srcDir = "../../../tmp/Pealist.CodecLawsTest/laws-Pealist-XML-decoder"
+
+[[lean_lib]]
+name = "Elixir"
+srcDir = "../../../tmp/Pealist.CodecLawsTest/laws-Pealist-XML-decoder"
+
+[[lean_lib]]
+name = "DecodeXmlProofs"

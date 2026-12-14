@@ -11,7 +11,7 @@ defmodule Pealist.MixProject do
       elixir: "~> 1.18",
       elixirc_paths: elixirc_paths(Mix.env()),
       start_permanent: Mix.env() == :prod,
-      consolidate_protocols: Mix.env() not in [:test, :laws],
+      consolidate_protocols: Mix.env() != :test,
       description:
         "Pure Elixir encoder/decoder for Apple Property List (bplist00 binary and plist 1.0 XML) formats, with Lean 4 kernel-verified laws via Lynx.",
       package: package(),
@@ -105,7 +105,7 @@ defmodule Pealist.MixProject do
         into: IO.stream(:stdio, :line)
       )
 
-    for dir <- ~w[utf16 bytes base64 iso8601] do
+    for dir <- ~w[utf16 bytes base64 iso8601 xml_lexer decode_binary decode_xml encode_codec] do
       path = Path.join(["laws", "postlude", dir])
       IO.puts("Building Lake package #{path}...")
       {_, 0} = System.cmd("lake", ["build"], cd: path, into: IO.stream(:stdio, :line))

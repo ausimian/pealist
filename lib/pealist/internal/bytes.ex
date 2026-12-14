@@ -55,7 +55,7 @@ defmodule Pealist.Internal.Bytes do
   def read_uint_be(bytes, pos, width)
       when is_binary(bytes) and is_integer(pos) and pos >= 0 and is_integer(width) and width >= 0 do
     if pos + width <= byte_size(bytes) do
-      slice = :binary.part(bytes, pos, width)
+      <<_::binary-size(pos), slice::binary-size(width), _::binary>> = bytes
       <<val::big-unsigned-integer-size(width * 8)>> = slice
       {:ok, val}
     else

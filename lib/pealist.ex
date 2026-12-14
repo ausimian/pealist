@@ -92,9 +92,48 @@ defmodule Pealist do
     Xml.Encode.encode(val, to_encode_options(opts))
   end
 
+  defp to_decode_options([]), do: %DecodeOptions{}
   defp to_decode_options(%DecodeOptions{} = opts), do: opts
-  defp to_decode_options(opts) when is_list(opts), do: struct!(DecodeOptions, opts)
+  defp to_decode_options(opts) when is_list(opts), do: apply_decode_opts(opts, %DecodeOptions{})
 
+  defp apply_decode_opts([], acc), do: acc
+
+  defp apply_decode_opts([{:max_depth, v} | rest], acc),
+    do: apply_decode_opts(rest, %{acc | max_depth: v})
+
+  defp apply_decode_opts([{:max_nodes, v} | rest], acc),
+    do: apply_decode_opts(rest, %{acc | max_nodes: v})
+
+  defp apply_decode_opts([{:duplicate_keys, v} | rest], acc),
+    do: apply_decode_opts(rest, %{acc | duplicate_keys: v})
+
+  defp apply_decode_opts([{:decode_xml_uid_dicts, v} | rest], acc),
+    do: apply_decode_opts(rest, %{acc | decode_xml_uid_dicts: v})
+
+  defp apply_decode_opts([{:dict_format, v} | rest], acc),
+    do: apply_decode_opts(rest, %{acc | dict_format: v})
+
+  defp apply_decode_opts([{k, _v} | _rest], acc),
+    do: :erlang.error(%KeyError{key: k, term: acc})
+
+  defp to_encode_options([]), do: %EncodeOptions{}
   defp to_encode_options(%EncodeOptions{} = opts), do: opts
-  defp to_encode_options(opts) when is_list(opts), do: struct!(EncodeOptions, opts)
+  defp to_encode_options(opts) when is_list(opts), do: apply_encode_opts(opts, %EncodeOptions{})
+
+  defp apply_encode_opts([], acc), do: acc
+
+  defp apply_encode_opts([{:pretty, v} | rest], acc),
+    do: apply_encode_opts(rest, %{acc | pretty: v})
+
+  defp apply_encode_opts([{:sort_dict_keys, v} | rest], acc),
+    do: apply_encode_opts(rest, %{acc | sort_dict_keys: v})
+
+  defp apply_encode_opts([{:deduplicate, v} | rest], acc),
+    do: apply_encode_opts(rest, %{acc | deduplicate: v})
+
+  defp apply_encode_opts([{:encode_uid_as_xml_dict, v} | rest], acc),
+    do: apply_encode_opts(rest, %{acc | encode_uid_as_xml_dict: v})
+
+  defp apply_encode_opts([{k, _v} | _rest], acc),
+    do: :erlang.error(%KeyError{key: k, term: acc})
 end

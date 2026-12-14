@@ -28,10 +28,13 @@ defmodule Pealist.Xml.Decode do
     do: {:error, {:xml_syntax, Lexer.pos_to_xml_pos(bytes, off), "empty <plist/> document"}}
 
   defp expect_plist_open(bytes, [{:open_tag, name, _, off} | _]),
-    do: {:error, {:unexpected_tag, Lexer.pos_to_xml_pos(bytes, off), "<plist>", "<#{name}>"}}
+    do:
+      {:error, {:unexpected_tag, Lexer.pos_to_xml_pos(bytes, off), "<plist>", "<" <> name <> ">"}}
 
   defp expect_plist_open(bytes, [{:close_tag, name, off} | _]),
-    do: {:error, {:unexpected_tag, Lexer.pos_to_xml_pos(bytes, off), "<plist>", "</#{name}>"}}
+    do:
+      {:error,
+       {:unexpected_tag, Lexer.pos_to_xml_pos(bytes, off), "<plist>", "</" <> name <> ">"}}
 
   defp expect_plist_open(bytes, [{:text, _, off} | _]),
     do:
@@ -43,10 +46,14 @@ defmodule Pealist.Xml.Decode do
   defp expect_plist_close(_bytes, [{:close_tag, "plist", _coff} | tail]), do: {:ok, tail}
 
   defp expect_plist_close(bytes, [{:open_tag, name, _, toff} | _]),
-    do: {:error, {:unexpected_tag, Lexer.pos_to_xml_pos(bytes, toff), "</plist>", "<#{name}>"}}
+    do:
+      {:error,
+       {:unexpected_tag, Lexer.pos_to_xml_pos(bytes, toff), "</plist>", "<" <> name <> ">"}}
 
   defp expect_plist_close(bytes, [{:close_tag, name, toff} | _]),
-    do: {:error, {:unexpected_tag, Lexer.pos_to_xml_pos(bytes, toff), "</plist>", "</#{name}>"}}
+    do:
+      {:error,
+       {:unexpected_tag, Lexer.pos_to_xml_pos(bytes, toff), "</plist>", "</" <> name <> ">"}}
 
   defp expect_plist_close(bytes, [{:text, _, toff} | _]),
     do:
@@ -59,10 +66,10 @@ defmodule Pealist.Xml.Decode do
   defp expect_eof(_bytes, []), do: :ok
 
   defp expect_eof(bytes, [{:open_tag, name, _, toff} | _]),
-    do: {:error, {:unexpected_tag, Lexer.pos_to_xml_pos(bytes, toff), "EOF", "<#{name}>"}}
+    do: {:error, {:unexpected_tag, Lexer.pos_to_xml_pos(bytes, toff), "EOF", "<" <> name <> ">"}}
 
   defp expect_eof(bytes, [{:close_tag, name, toff} | _]),
-    do: {:error, {:unexpected_tag, Lexer.pos_to_xml_pos(bytes, toff), "EOF", "</#{name}>"}}
+    do: {:error, {:unexpected_tag, Lexer.pos_to_xml_pos(bytes, toff), "EOF", "</" <> name <> ">"}}
 
   defp expect_eof(bytes, [{:text, _, toff} | _]),
     do: {:error, {:xml_syntax, Lexer.pos_to_xml_pos(bytes, toff), "unexpected trailing text"}}
@@ -82,7 +89,7 @@ defmodule Pealist.Xml.Decode do
   defp collect_text(bytes, tokens, expected, acc \\ [])
 
   defp collect_text(bytes, [], expected, _acc),
-    do: {:error, {:unexpected_tag, eof_pos(bytes), "</#{expected}>", "EOF"}}
+    do: {:error, {:unexpected_tag, eof_pos(bytes), "</" <> expected <> ">", "EOF"}}
 
   defp collect_text(bytes, [{:text, s, _} | rest], expected, acc),
     do: collect_text(bytes, rest, expected, [s | acc])
@@ -93,12 +100,14 @@ defmodule Pealist.Xml.Decode do
   defp collect_text(bytes, [{:close_tag, other, off} | _], expected, _acc),
     do:
       {:error,
-       {:unexpected_tag, Lexer.pos_to_xml_pos(bytes, off), "</#{expected}>", "</#{other}>"}}
+       {:unexpected_tag, Lexer.pos_to_xml_pos(bytes, off), "</" <> expected <> ">",
+        "</" <> other <> ">"}}
 
   defp collect_text(bytes, [{:open_tag, other, _, off} | _], expected, _acc),
     do:
       {:error,
-       {:unexpected_tag, Lexer.pos_to_xml_pos(bytes, off), "</#{expected}>", "<#{other}>"}}
+       {:unexpected_tag, Lexer.pos_to_xml_pos(bytes, off), "</" <> expected <> ">",
+        "<" <> other <> ">"}}
 
   defp parse_value(_bytes, _tokens, opts, _depth, nodes) when nodes <= 0,
     do: {:error, {:max_nodes_exceeded, opts.max_nodes}}
@@ -111,7 +120,8 @@ defmodule Pealist.Xml.Decode do
         parse_open(bytes, name, self_closing, off, rest, opts, depth, next_nodes)
 
       [{:close_tag, name, off} | _] ->
-        {:error, {:unexpected_tag, Lexer.pos_to_xml_pos(bytes, off), "plist value", "</#{name}>"}}
+        {:error,
+         {:unexpected_tag, Lexer.pos_to_xml_pos(bytes, off), "plist value", "</" <> name <> ">"}}
 
       [{:text, _, off} | _] ->
         {:error,
@@ -220,7 +230,9 @@ defmodule Pealist.Xml.Decode do
   end
 
   defp parse_open(bytes, other, _sc, off, _rest, _opts, _depth, _nodes),
-    do: {:error, {:unexpected_tag, Lexer.pos_to_xml_pos(bytes, off), "plist value", "<#{other}>"}}
+    do:
+      {:error,
+       {:unexpected_tag, Lexer.pos_to_xml_pos(bytes, off), "plist value", "<" <> other <> ">"}}
 
   defp finalize_dict([{"CF$UID", v}], %DecodeOptions{decode_xml_uid_dicts: true})
        when is_integer(v) and v >= 0 and v < @pow2_64 do
@@ -228,7 +240,9 @@ defmodule Pealist.Xml.Decode do
   end
 
   defp finalize_dict(normalized, %DecodeOptions{dict_format: :entries}), do: normalized
-  defp finalize_dict(normalized, %DecodeOptions{dict_format: :map}), do: Map.new(normalized)
+
+  defp finalize_dict(normalized, %DecodeOptions{dict_format: :map}),
+    do: :maps.from_list(normalized)
 
   defp parse_array_items(bytes, tokens, opts, depth, nodes, acc) do
     case skip_ws(tokens) do
@@ -236,7 +250,8 @@ defmodule Pealist.Xml.Decode do
         {:ok, :lists.reverse(acc), rest, nodes}
 
       [{:close_tag, other, off} | _] ->
-        {:error, {:unexpected_tag, Lexer.pos_to_xml_pos(bytes, off), "</array>", "</#{other}>"}}
+        {:error,
+         {:unexpected_tag, Lexer.pos_to_xml_pos(bytes, off), "</array>", "</" <> other <> ">"}}
 
       [] ->
         {:error, {:unexpected_tag, eof_pos(bytes), "</array>", "EOF"}}
@@ -254,7 +269,8 @@ defmodule Pealist.Xml.Decode do
         {:ok, :lists.reverse(acc), rest, nodes}
 
       [{:close_tag, other, off} | _] ->
-        {:error, {:unexpected_tag, Lexer.pos_to_xml_pos(bytes, off), "</dict>", "</#{other}>"}}
+        {:error,
+         {:unexpected_tag, Lexer.pos_to_xml_pos(bytes, off), "</dict>", "</" <> other <> ">"}}
 
       [{:open_tag, "key", true, _} | rest] ->
         with {:ok, val, rem_toks, next_nodes} <- parse_value(bytes, rest, opts, depth, nodes) do
@@ -269,7 +285,8 @@ defmodule Pealist.Xml.Decode do
 
       [{:open_tag, other, _, off} | _] ->
         {:error,
-         {:unexpected_tag, Lexer.pos_to_xml_pos(bytes, off), "<key> or </dict>", "<#{other}>"}}
+         {:unexpected_tag, Lexer.pos_to_xml_pos(bytes, off), "<key> or </dict>",
+          "<" <> other <> ">"}}
 
       [{:text, _, off} | _] ->
         {:error, {:xml_syntax, Lexer.pos_to_xml_pos(bytes, off), "unexpected text inside <dict>"}}
@@ -281,30 +298,82 @@ defmodule Pealist.Xml.Decode do
 
   @spec parse_xml_int(String.t(), non_neg_integer()) ::
           {:ok, integer()} | {:error, {:invalid_integer, non_neg_integer(), String.t()}}
-  def parse_xml_int(raw, offset \\ 0) do
-    s = String.trim(raw)
-    {neg, rest} = strip_sign(s)
+  def parse_xml_int(raw, offset \\ 0) when is_binary(raw) do
+    trimmed = trim_leading_ws(raw)
+    {neg, rest} = strip_sign(trimmed)
     {base, digits} = strip_base(rest)
 
-    if valid_digits?(digits, base) do
-      {n, ""} = Integer.parse(digits, base)
-      {:ok, if(neg, do: -n, else: n)}
-    else
-      {:error, {:invalid_integer, offset, "invalid <integer>: #{inspect(s)}"}}
+    case scan_int_digits(digits, base, 0) do
+      {:ok, len} ->
+        <<digit_bin::binary-size(len), _::binary>> = digits
+        n = decode_int_digits(digit_bin, base)
+        {:ok, if(neg, do: -n, else: n)}
+
+      :error ->
+        {:error, {:invalid_integer, offset, "invalid <integer>"}}
     end
   end
 
-  defp valid_digits?(<<>>, _base), do: false
-  defp valid_digits?(digits, base), do: all_digits?(digits, base)
+  defp trim_leading_ws(<<b::8, rest::binary>>) when b in [32, 9, 10, 13],
+    do: trim_leading_ws(rest)
 
-  defp all_digits?(<<>>, _base), do: true
-  defp all_digits?(<<d::8, rest::binary>>, 10) when d >= ?0 and d <= ?9, do: all_digits?(rest, 10)
+  defp trim_leading_ws(rest), do: rest
 
-  defp all_digits?(<<d::8, rest::binary>>, 16)
-       when (d >= ?0 and d <= ?9) or (d >= ?a and d <= ?f) or (d >= ?A and d <= ?F),
-       do: all_digits?(rest, 16)
+  defp scan_int_digits(<<>>, _base, count) when count > 0, do: {:ok, count}
+  defp scan_int_digits(<<>>, _base, _count), do: :error
 
-  defp all_digits?(_other, _base), do: false
+  defp scan_int_digits(<<b::8, rest::binary>>, _base, count)
+       when count > 0 and b in [32, 9, 10, 13] do
+    if ws_only?(rest), do: {:ok, count}, else: :error
+  end
+
+  defp scan_int_digits(<<d::8, rest::binary>>, 10, count) when d >= ?0 and d <= ?9 do
+    scan_int_digits(rest, 10, count + 1)
+  end
+
+  defp scan_int_digits(<<d::8, rest::binary>>, 16, count)
+       when (d >= ?0 and d <= ?9) or (d >= ?a and d <= ?f) or (d >= ?A and d <= ?F) do
+    scan_int_digits(rest, 16, count + 1)
+  end
+
+  defp scan_int_digits(_other, _base, _count), do: :error
+
+  defp decode_int_digits(digit_bin, 10) when byte_size(digit_bin) <= 18 do
+    parse_dec_small(digit_bin, 0)
+  end
+
+  defp decode_int_digits(digit_bin, 10), do: :erlang.binary_to_integer(digit_bin)
+
+  defp decode_int_digits(digit_bin, 16) do
+    raw =
+      case rem(byte_size(digit_bin), 2) do
+        1 ->
+          <<d::8, rest::binary>> = digit_bin
+          hex_to_bytes(rest, [<<hex_val(d)::8>>])
+
+        0 ->
+          hex_to_bytes(digit_bin, [])
+      end
+
+    <<n::big-unsigned-integer-size(byte_size(raw) * 8)>> = raw
+    n
+  end
+
+  defp parse_dec_small(<<>>, acc), do: acc
+
+  defp parse_dec_small(<<d::8, rest::binary>>, acc) do
+    parse_dec_small(rest, acc * 10 + (d - ?0))
+  end
+
+  defp hex_to_bytes(<<>>, acc), do: acc |> :lists.reverse() |> :erlang.iolist_to_binary()
+
+  defp hex_to_bytes(<<hi::8, lo::8, rest::binary>>, acc) do
+    hex_to_bytes(rest, [<<hex_val(hi)::4, hex_val(lo)::4>> | acc])
+  end
+
+  defp hex_val(d) when d >= ?0 and d <= ?9, do: d - ?0
+  defp hex_val(d) when d >= ?a and d <= ?f, do: d - ?a + 10
+  defp hex_val(d) when d >= ?A and d <= ?F, do: d - ?A + 10
 
   defp strip_sign(<<"-", r::binary>>), do: {true, r}
   defp strip_sign(<<"+", r::binary>>), do: {false, r}

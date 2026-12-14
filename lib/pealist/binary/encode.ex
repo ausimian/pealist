@@ -27,10 +27,7 @@ defmodule Pealist.Binary.Encode do
          {:ok, body_chunks, offsets, offset_table_offset} <-
            encode_objects(objects, ref_width, @header_size, [], []),
          {:ok, offset_width} <- min_width_or_error(offset_table_offset, :offset_overflow) do
-      offset_table =
-        for off <- offsets, into: <<>> do
-          Bytes.encode_uint_be(off, offset_width)
-        end
+      offset_table = encode_uint_list(offsets, offset_width, [])
 
       trailer =
         <<0::48, offset_width::8, ref_width::8, count::big-unsigned-integer-size(64),
@@ -188,7 +185,7 @@ defmodule Pealist.Binary.Encode do
           {:ok, <<hdr::binary, s::binary>>}
         end
 
-      String.valid?(s) ->
+      Utf16.valid_utf8?(s) ->
         {code_units, utf16_bytes} = Utf16.encode_be(s)
 
         with {:ok, hdr} <- encode_marker_len(0x60, code_units) do
@@ -208,16 +205,23 @@ defmodule Pealist.Binary.Encode do
 
   defp encode_flat_obj({:array, refs}, ref_width) do
     with {:ok, hdr} <- encode_marker_len(0xA0, length(refs)) do
-      body = for r <- refs, into: <<>>, do: Bytes.encode_uint_be(r, ref_width)
+      body = encode_uint_list(refs, ref_width, [])
       {:ok, <<hdr::binary, body::binary>>}
     end
   end
 
   defp encode_flat_obj({:dict, key_refs, val_refs}, ref_width) do
     with {:ok, hdr} <- encode_marker_len(0xD0, length(key_refs)) do
-      k_body = for kr <- key_refs, into: <<>>, do: Bytes.encode_uint_be(kr, ref_width)
-      v_body = for vr <- val_refs, into: <<>>, do: Bytes.encode_uint_be(vr, ref_width)
+      k_body = encode_uint_list(key_refs, ref_width, [])
+      v_body = encode_uint_list(val_refs, ref_width, [])
       {:ok, <<hdr::binary, k_body::binary, v_body::binary>>}
     end
+  end
+
+  defp encode_uint_list([], _width, acc),
+    do: acc |> :lists.reverse() |> :erlang.iolist_to_binary()
+
+  defp encode_uint_list([n | rest], width, acc) do
+    encode_uint_list(rest, width, [Bytes.encode_uint_be(n, width) | acc])
   end
 end
