@@ -95,48 +95,43 @@ defmodule Pealist.Xml.Lexer do
     scan_open_tag_name(rest, bytes, pos + 1, pos + 1, pos, acc)
   end
 
-  defp skip_comment(<<>>, bytes, _pos, comment_start, _acc) do
-    {:error, {:xml_syntax, pos_to_xml_pos(bytes, comment_start), "unterminated XML comment"}}
-  end
+  defp skip_comment(rest, bytes, pos, comment_start, acc) do
+    case :binary.match(rest, "-->") do
+      {off, _} ->
+        <<_::binary-size(off), "-->", tail::binary>> = rest
+        lex(tail, bytes, pos + off + 3, acc)
 
-  defp skip_comment(<<"-->", tail::binary>>, bytes, pos, _comment_start, acc) do
-    lex(tail, bytes, pos + 3, acc)
-  end
-
-  defp skip_comment(<<_::8, tail::binary>>, bytes, pos, comment_start, acc) do
-    skip_comment(tail, bytes, pos + 1, comment_start, acc)
-  end
-
-  defp read_cdata(<<>>, bytes, _pos, cdata_start, _acc) do
-    {:error, {:xml_syntax, pos_to_xml_pos(bytes, cdata_start), "unterminated CDATA section"}}
-  end
-
-  defp read_cdata(<<"]]>", tail::binary>>, bytes, pos, cdata_start, acc) do
-    content_start = cdata_start + 9
-    content = slice_bytes(bytes, content_start, pos - content_start)
-
-    if Utf16.valid_utf8?(content) do
-      lex(tail, bytes, pos + 3, [{:text, content, content_start} | acc])
-    else
-      {:error, {:xml_syntax, pos_to_xml_pos(bytes, cdata_start), "invalid UTF-8 in CDATA"}}
+      :nomatch ->
+        {:error, {:xml_syntax, pos_to_xml_pos(bytes, comment_start), "unterminated XML comment"}}
     end
   end
 
-  defp read_cdata(<<_::8, tail::binary>>, bytes, pos, cdata_start, acc) do
-    read_cdata(tail, bytes, pos + 1, cdata_start, acc)
+  defp read_cdata(rest, bytes, pos, cdata_start, acc) do
+    case :binary.match(rest, "]]>") do
+      {off, _} ->
+        <<content::binary-size(off), "]]>", tail::binary>> = rest
+
+        if Utf16.valid_utf8?(content) do
+          lex(tail, bytes, pos + off + 3, [{:text, content, pos} | acc])
+        else
+          {:error, {:xml_syntax, pos_to_xml_pos(bytes, cdata_start), "invalid UTF-8 in CDATA"}}
+        end
+
+      :nomatch ->
+        {:error, {:xml_syntax, pos_to_xml_pos(bytes, cdata_start), "unterminated CDATA section"}}
+    end
   end
 
-  defp skip_pi(<<>>, bytes, _pos, pi_start, _acc) do
-    {:error,
-     {:xml_syntax, pos_to_xml_pos(bytes, pi_start), "unterminated processing instruction"}}
-  end
+  defp skip_pi(rest, bytes, pos, pi_start, acc) do
+    case :binary.match(rest, "?>") do
+      {off, _} ->
+        <<_::binary-size(off), "?>", tail::binary>> = rest
+        lex(tail, bytes, pos + off + 2, acc)
 
-  defp skip_pi(<<"?>", tail::binary>>, bytes, pos, _pi_start, acc) do
-    lex(tail, bytes, pos + 2, acc)
-  end
-
-  defp skip_pi(<<_::8, tail::binary>>, bytes, pos, pi_start, acc) do
-    skip_pi(tail, bytes, pos + 1, pi_start, acc)
+      :nomatch ->
+        {:error,
+         {:xml_syntax, pos_to_xml_pos(bytes, pi_start), "unterminated processing instruction"}}
+    end
   end
 
   defp skip_doctype(<<>>, bytes, _pos, _depth, _quote, doctype_start, _acc) do
