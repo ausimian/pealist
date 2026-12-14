@@ -385,58 +385,114 @@ defmodule Pealist.Xml.Decode do
 
   @spec parse_xml_real(String.t(), non_neg_integer()) ::
           {:ok, float() | Real.t()} | {:error, {:invalid_float, non_neg_integer(), String.t()}}
-  def parse_xml_real(raw, offset \\ 0) do
-    s = String.trim(raw)
-    lower = String.downcase(s)
-
-    cond do
-      s == "" ->
+  def parse_xml_real(raw, offset \\ 0) when is_binary(raw) do
+    case trim_leading_ws(raw) do
+      <<>> ->
         {:error, {:invalid_float, offset, "empty <real> element"}}
 
-      lower in ["nan", "+nan", "-nan"] ->
-        {:ok, Real.nan()}
-
-      lower in ["inf", "+inf", "infinity", "+infinity"] ->
-        {:ok, Real.infinity()}
-
-      lower in ["-inf", "-infinity"] ->
-        {:ok, Real.neg_infinity()}
-
-      true ->
-        parse_finite_real(s, offset)
+      trimmed ->
+        {neg?, rest} = strip_sign(trimmed)
+        parse_signed_real(rest, neg?, offset)
     end
   end
 
-  defp parse_finite_real(s, offset) do
-    case Regex.run(~r/^([+-]?)(?:(\d+)(?:\.(\d*))?|\.(\d+))(?:[eE]([+-]?\d+))?$/, s) do
-      [_ | groups] ->
-        sign = Enum.at(groups, 0, "")
-        canonical = build_canonical_float(sign, groups)
-        binary_to_real(canonical, sign)
-
-      nil ->
-        {:error, {:invalid_float, offset, "invalid <real>: #{inspect(s)}"}}
+  defp parse_signed_real(<<n1::8, a::8, n2::8, tail::binary>>, _neg?, offset)
+       when n1 in [?n, ?N] and a in [?a, ?A] and n2 in [?n, ?N] do
+    if ws_only?(tail) do
+      {:ok, Real.nan()}
+    else
+      {:error, {:invalid_float, offset, "invalid <real>"}}
     end
   end
 
-  defp build_canonical_float(sign, groups) do
-    int_part = non_empty(Enum.at(groups, 1, ""), "0")
-    frac_part = non_empty(Enum.at(groups, 2, ""), non_empty(Enum.at(groups, 3, ""), "0"))
-    sign_prefix = if sign == "-", do: "-", else: ""
-    exp_suffix = format_exp_suffix(Enum.at(groups, 4, ""))
-    sign_prefix <> int_part <> "." <> frac_part <> exp_suffix
+  defp parse_signed_real(<<i::8, n::8, f::8, tail::binary>>, neg?, offset)
+       when i in [?i, ?I] and n in [?n, ?N] and f in [?f, ?F] do
+    if special_inf_tail?(tail) do
+      {:ok, if(neg?, do: Real.neg_infinity(), else: Real.infinity())}
+    else
+      {:error, {:invalid_float, offset, "invalid <real>"}}
+    end
   end
 
-  defp non_empty("", default), do: default
-  defp non_empty(str, _default), do: str
+  defp parse_signed_real(rest, neg?, offset) do
+    parse_finite_real(rest, neg?, offset)
+  end
 
-  defp format_exp_suffix(""), do: ""
-  defp format_exp_suffix(exp), do: "e" <> exp
+  defp special_inf_tail?(<<i2::8, n2::8, i3::8, t::8, y::8, rest::binary>>)
+       when i2 in [?i, ?I] and n2 in [?n, ?N] and i3 in [?i, ?I] and t in [?t, ?T] and
+              y in [?y, ?Y] do
+    ws_only?(rest)
+  end
 
-  defp binary_to_real(canonical, sign) do
+  defp special_inf_tail?(tail), do: ws_only?(tail)
+
+  defp parse_finite_real(rest, neg?, offset) do
+    case scan_finite_real(rest, neg?) do
+      {:ok, canonical} -> binary_to_real(canonical, neg?)
+      :error -> {:error, {:invalid_float, offset, "invalid <real>"}}
+    end
+  end
+
+  defp scan_finite_real(rest, neg?) do
+    {int_len, after_int} = scan_dec_digits(rest, 0)
+    {frac_part, has_frac?, after_frac} = parse_frac_part(after_int)
+
+    with :ok <- require_digits(int_len, has_frac?),
+         {:ok, exp_suffix, tail} <- parse_exp_part(after_frac),
+         :ok <- require_ws_only(tail) do
+      sign_prefix = if neg?, do: "-", else: ""
+      int_part = slice_digits(rest, int_len, "0")
+      {:ok, sign_prefix <> int_part <> "." <> frac_part <> exp_suffix}
+    end
+  end
+
+  defp require_digits(int_len, has_frac?) when int_len > 0 or has_frac?, do: :ok
+  defp require_digits(_int_len, _has_frac?), do: :error
+
+  defp require_ws_only(tail), do: if(ws_only?(tail), do: :ok, else: :error)
+
+  defp scan_dec_digits(<<d::8, rest::binary>>, count) when d >= ?0 and d <= ?9 do
+    scan_dec_digits(rest, count + 1)
+  end
+
+  defp scan_dec_digits(rest, count), do: {count, rest}
+
+  defp parse_frac_part(<<".", after_dot::binary>>) do
+    {frac_len, after_frac} = scan_dec_digits(after_dot, 0)
+    {slice_digits(after_dot, frac_len, "0"), frac_len > 0, after_frac}
+  end
+
+  defp parse_frac_part(rest), do: {"0", false, rest}
+
+  defp parse_exp_part(<<e::8, after_e::binary>>) when e in [?e, ?E] do
+    {exp_sign, after_sign} = strip_exp_sign(after_e)
+    {exp_len, tail} = scan_dec_digits(after_sign, 0)
+
+    if exp_len > 0 do
+      <<digits::binary-size(exp_len), _::binary>> = after_sign
+      {:ok, "e" <> exp_sign <> digits, tail}
+    else
+      :error
+    end
+  end
+
+  defp parse_exp_part(rest), do: {:ok, "", rest}
+
+  defp strip_exp_sign(<<"-", r::binary>>), do: {"-", r}
+  defp strip_exp_sign(<<"+", r::binary>>), do: {"", r}
+  defp strip_exp_sign(r), do: {"", r}
+
+  defp slice_digits(_src, 0, default), do: default
+
+  defp slice_digits(src, len, _default) do
+    <<digits::binary-size(len), _::binary>> = src
+    digits
+  end
+
+  defp binary_to_real(canonical, neg?) do
     {:ok, :erlang.binary_to_float(canonical)}
-  rescue
-    ArgumentError ->
-      if sign == "-", do: {:ok, Real.neg_infinity()}, else: {:ok, Real.infinity()}
+  catch
+    :error, :badarg ->
+      if neg?, do: {:ok, Real.neg_infinity()}, else: {:ok, Real.infinity()}
   end
 end

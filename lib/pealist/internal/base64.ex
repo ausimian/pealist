@@ -70,23 +70,42 @@ defmodule Pealist.Internal.Base64 do
     if line_width <= 0 do
       raw
     else
-      wrap_lines(raw, line_width, indent, [])
+      wrap_lines(raw, line_width, indent)
     end
   end
 
-  defp wrap_lines(<<>>, _width, _indent, acc) do
-    acc |> :lists.reverse() |> :erlang.iolist_to_binary()
+  defp wrap_lines(<<>>, _width, _indent), do: <<>>
+  defp wrap_lines(raw, 68, indent), do: wrap_68(raw, indent, [])
+
+  defp wrap_lines(raw, width, indent) do
+    wrap_bytes(raw, width, width, indent, indent, [])
   end
 
-  defp wrap_lines(bin, width, indent, acc) when byte_size(bin) <= width do
+  defp wrap_68(<<chunk::binary-size(68), rest::binary>>, indent, acc) do
     prefix = if acc == [], do: indent, else: <<"\n", indent::binary>>
-    [<<prefix::binary, bin::binary>> | acc] |> :lists.reverse() |> :erlang.iolist_to_binary()
+    entry = <<prefix::binary, chunk::binary>>
+
+    case rest do
+      <<>> -> [entry | acc] |> :lists.reverse() |> :erlang.iolist_to_binary()
+      _ -> wrap_68(rest, indent, [entry | acc])
+    end
   end
 
-  defp wrap_lines(bin, width, indent, acc) do
-    <<chunk::binary-size(width), rest::binary>> = bin
+  defp wrap_68(tail, indent, acc) do
     prefix = if acc == [], do: indent, else: <<"\n", indent::binary>>
-    wrap_lines(rest, width, indent, [<<prefix::binary, chunk::binary>> | acc])
+    [<<prefix::binary, tail::binary>> | acc] |> :lists.reverse() |> :erlang.iolist_to_binary()
+  end
+
+  defp wrap_bytes(<<>>, _remaining, _width, _indent, line, acc) do
+    [line | acc] |> :lists.reverse() |> :erlang.iolist_to_binary()
+  end
+
+  defp wrap_bytes(<<b::8, rest::binary>>, 0, width, indent, line, acc) do
+    wrap_bytes(rest, width - 1, width, indent, <<"\n", indent::binary, b::8>>, [line | acc])
+  end
+
+  defp wrap_bytes(<<b::8, rest::binary>>, remaining, width, indent, line, acc) do
+    wrap_bytes(rest, remaining - 1, width, indent, <<line::binary, b::8>>, acc)
   end
 
   @doc """

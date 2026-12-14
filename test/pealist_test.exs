@@ -259,6 +259,84 @@ defmodule PealistTest do
         Pealist.encode(:xml, true, unknown_opt: true)
       end
     end
+
+    test "parse_xml_real handles special values, scientific notation, overflow, and invalid syntax" do
+      alias Pealist.Xml.Decode, as: XmlDecode
+
+      for nan_str <- ["nan", "NaN", "+NaN", "-NAN", " \t\r\n NaN \n "] do
+        assert {:ok, %Real{value: :nan}} = XmlDecode.parse_xml_real(nan_str)
+      end
+
+      for pos_inf <- ["inf", "INF", "+Inf", "infinity", "+INFINITY", " \t +InFiNiTy \r\n "] do
+        assert {:ok, %Real{value: :infinity}} = XmlDecode.parse_xml_real(pos_inf)
+      end
+
+      for neg_inf <- ["-inf", "-INF", "-infinity", "-InFiNiTy", "\n-inf\t"] do
+        assert {:ok, %Real{value: :neg_infinity}} = XmlDecode.parse_xml_real(neg_inf)
+      end
+
+      assert {:ok, +0.0} = XmlDecode.parse_xml_real("0")
+      assert {:ok, 42.0} = XmlDecode.parse_xml_real("+42")
+      assert {:ok, -42.0} = XmlDecode.parse_xml_real("-42")
+      assert {:ok, 42.0} = XmlDecode.parse_xml_real("42.")
+      assert {:ok, 0.5} = XmlDecode.parse_xml_real(".5")
+      assert {:ok, -0.5} = XmlDecode.parse_xml_real("-.5")
+      assert {:ok, 0.25} = XmlDecode.parse_xml_real("+.25")
+      assert {:ok, 100.0} = XmlDecode.parse_xml_real("1e2")
+      assert {:ok, 0.01} = XmlDecode.parse_xml_real("1.e-2")
+      assert {:ok, 50.0} = XmlDecode.parse_xml_real(".5E+2")
+      assert {:ok, -314.0} = XmlDecode.parse_xml_real(" \t\r\n -3.14e+2 \n\t ")
+
+      assert {:ok, 1.797_693_134_862_315_7e308} =
+               XmlDecode.parse_xml_real("1.7976931348623157e308")
+
+      assert {:ok, +0.0} = XmlDecode.parse_xml_real("0.0e500")
+      assert {:ok, +0.0} = XmlDecode.parse_xml_real("1.0e-500")
+
+      # Negative zero bit pattern preserved
+      for neg_zero_str <- ["-0", "-0.0", "-1.0e-500"] do
+        assert {:ok, nz} = XmlDecode.parse_xml_real(neg_zero_str)
+        assert <<nz::big-float-size(64)>> == <<1::1, 0::63>>
+      end
+
+      # Overflow maps to ±infinity
+      assert {:ok, %Real{value: :infinity}} = XmlDecode.parse_xml_real("1e309")
+      assert {:ok, %Real{value: :infinity}} = XmlDecode.parse_xml_real("1.7976931348623159e308")
+      assert {:ok, %Real{value: :infinity}} = XmlDecode.parse_xml_real("+1.0e500")
+      assert {:ok, %Real{value: :neg_infinity}} = XmlDecode.parse_xml_real("-1e309")
+      assert {:ok, %Real{value: :neg_infinity}} = XmlDecode.parse_xml_real("-1.0e500")
+
+      # Empty and malformed inputs
+      for empty <- ["", " \t\r\n "] do
+        assert {:error, {:invalid_float, 7, _}} = XmlDecode.parse_xml_real(empty, 7)
+      end
+
+      for bad <- [
+            "+",
+            "-",
+            ".",
+            "+.",
+            "-.",
+            ".e5",
+            "1e",
+            "1e+",
+            "1e-",
+            "1.2.3",
+            "1 2",
+            "1.5e2e3",
+            "1_000.0",
+            "0x1.0p0",
+            "nanx",
+            "infin",
+            "infinityx",
+            "inf x",
+            "++nan",
+            "+-inf",
+            "\u00A01.0"
+          ] do
+        assert {:error, {:invalid_float, 9, _}} = XmlDecode.parse_xml_real(bad, 9)
+      end
+    end
   end
 
   describe "Pealist.Encoder protocol & internal codecs" do
@@ -289,6 +367,169 @@ defmodule PealistTest do
       {units, utf16} = Utf16.encode_be("Hello 🌍 café")
       assert units == 13
       assert {:ok, "Hello 🌍 café"} = Utf16.decode_be(utf16)
+    end
+
+    test "Base64.encode_wrapped handles empty, non-positive width, exact boundaries, and multi-line wrapping" do
+      assert Base64.encode_wrapped(<<>>, 68, "\t") == ""
+      assert Base64.encode_wrapped("foo", 0, "\t") == "Zm9v"
+      assert Base64.encode_wrapped("abc", 4, "\t") == "\tYWJj"
+      assert Base64.encode_wrapped("foobar", 4, "  ") == "  Zm9v\n  YmFy"
+      assert Base64.encode_wrapped("foobar", 3, "\t") == "\tZm9\n\tvYm\n\tFy"
+      assert Base64.encode_wrapped("a", 1, "") == "Y\nQ\n=\n="
+
+      # 51 bytes encodes to 68 Base64 chars (1 line), 52 bytes wraps to 2 lines,
+      # and 102 bytes encodes to exactly 2 * 68 chars with no trailing newline.
+      one_line = Base64.encode_wrapped(:binary.copy(<<0>>, 51), 68, "\t")
+      assert one_line == "\t" <> String.duplicate("A", 68)
+
+      two_lines = Base64.encode_wrapped(:binary.copy(<<0>>, 52), 68, "\t")
+      assert two_lines == "\t" <> String.duplicate("A", 68) <> "\n\tAA=="
+
+      two_exact = Base64.encode_wrapped(:binary.copy(<<0>>, 102), 68, "\t")
+      assert two_exact == "\t" <> String.duplicate("A", 68) <> "\n\t" <> String.duplicate("A", 68)
+    end
+
+    test "Iso8601.format and Iso8601.parse handle zero-padding, rounding, whitespace, and edge years" do
+      # Zero-padding across 1-, 2-, 3-, and 4-digit years
+      for iso <- [
+            "0001-01-01T00:00:00Z",
+            "0042-03-04T05:06:07Z",
+            "0500-11-09T08:07:06Z",
+            "2000-02-29T23:59:59Z",
+            "9999-12-31T23:59:59Z"
+          ] do
+        assert {:ok, parsed} = Iso8601.parse(iso)
+        assert {:ok, ^iso} = Iso8601.format(parsed)
+      end
+
+      # Half-away-from-zero rounding in format/1
+      assert {:ok, "2001-01-01T00:00:01Z"} = Iso8601.format(Date.of_apple_seconds(0.5))
+      assert {:ok, "2001-01-01T00:00:00Z"} = Iso8601.format(Date.of_apple_seconds(0.49))
+      assert {:ok, "2000-12-31T23:59:59Z"} = Iso8601.format(Date.of_apple_seconds(-0.5))
+      assert {:ok, "2001-01-01T00:00:00Z"} = Iso8601.format(Date.of_apple_seconds(-0.49))
+
+      # Out-of-range and non-finite dates rejected by format/1
+      assert {:error, {:invalid_date, _, _}} =
+               Iso8601.format(Date.of_apple_seconds(-63_113_904_001))
+
+      assert {:error, {:invalid_date, _, _}} =
+               Iso8601.format(Date.of_apple_seconds(252_423_993_600))
+
+      assert {:error, {:invalid_date, :nan, _}} = Iso8601.format(%Date{seconds_since_2001: :nan})
+
+      assert {:error, {:invalid_date, :infinity, _}} =
+               Iso8601.format(%Date{seconds_since_2001: :infinity})
+
+      # XML 1.0 whitespace, lowercase separators, fractional seconds, year 0 and negative years
+      assert {:ok, %Date{seconds_since_2001: secs}} =
+               Iso8601.parse(" \t\r\n 2001-01-01t00:00:00.25z \r\n\t ")
+
+      assert secs == 0.25
+
+      assert {:ok, %Date{seconds_since_2001: leap0}} = Iso8601.parse("0000-02-29T00:00:00Z")
+
+      assert leap0 ==
+               (Iso8601.days_from_civil(0, 2, 29) * 86_400 - Date.apple_epoch_offset_seconds()) *
+                 1.0
+
+      assert {:ok, %Date{seconds_since_2001: neg_yr}} = Iso8601.parse("-0001-01-01T00:00:00Z")
+
+      assert neg_yr ==
+               (Iso8601.days_from_civil(-1, 1, 1) * 86_400 - Date.apple_epoch_offset_seconds()) *
+                 1.0
+
+      # Invalid dates
+      for bad <- [
+            "2026-00-01T00:00:00Z",
+            "2026-13-01T00:00:00Z",
+            "2026-04-31T00:00:00Z",
+            "2026-04-00T00:00:00Z",
+            "2026-01-01T24:00:00Z",
+            "2026-01-01T00:60:00Z",
+            "2026-01-01T00:00:60Z",
+            "2026-01-01T00:00:00.Z",
+            "2026-01-01T00:00:00Z extra",
+            "\u00A02026-01-01T00:00:00Z"
+          ] do
+        assert {:error, {:invalid_date, 5, _}} = Iso8601.parse(bad, 5)
+      end
+    end
+
+    test "Date.from_datetime handles UTC, sub-seconds, timezone/DST offsets, edge/negative years, and non-ISO calendars" do
+      assert Date.from_datetime(~U[2001-01-01 00:00:00Z]) == %Date{seconds_since_2001: 0.0}
+
+      assert Date.from_datetime(~U[1970-01-01 00:00:00Z]) == %Date{
+               seconds_since_2001: -978_307_200.0
+             }
+
+      assert Date.from_datetime(~U[2001-01-01 00:00:00.123456Z]) == %Date{
+               seconds_since_2001: 0.123456
+             }
+
+      assert Date.from_datetime(~U[2000-12-31 23:59:59.250000Z]) == %Date{
+               seconds_since_2001: -0.75
+             }
+
+      {:ok, plus10, _} = DateTime.from_iso8601("2026-06-15T10:30:45.500000+10:00")
+      {:ok, minus0530, _} = DateTime.from_iso8601("2026-06-15T10:30:45.500000-05:30")
+
+      edt = %DateTime{
+        year: 2026,
+        month: 6,
+        day: 15,
+        hour: 10,
+        minute: 30,
+        second: 45,
+        microsecond: {250_000, 6},
+        time_zone: "America/New_York",
+        zone_abbr: "EDT",
+        utc_offset: -18_000,
+        std_offset: 3_600,
+        calendar: Calendar.ISO
+      }
+
+      neg_year_dt = %DateTime{
+        year: -5,
+        month: 3,
+        day: 15,
+        hour: 12,
+        minute: 30,
+        second: 45,
+        microsecond: {123_456, 6},
+        time_zone: "Etc/UTC",
+        zone_abbr: "UTC",
+        utc_offset: 0,
+        std_offset: 0,
+        calendar: Calendar.ISO
+      }
+
+      for dt <- [
+            ~U[1969-12-31 23:59:59.500000Z],
+            ~U[0001-01-01 00:00:00.000000Z],
+            ~U[9999-12-31 23:59:59.999999Z],
+            ~U[2024-02-29 12:34:56.789012Z],
+            plus10,
+            minus0530,
+            edt,
+            neg_year_dt
+          ] do
+        {us, _} = dt.microsecond
+        expected_apple_secs = DateTime.to_unix(dt, :second) - Date.apple_epoch_offset_seconds()
+
+        assert Date.from_datetime(dt) == %Date{
+                 seconds_since_2001: expected_apple_secs * 1.0 + us / 1_000_000.0
+               }
+      end
+
+      # Avoid intermediate microsecond float rounding on distant years (>2^53 us from 2001)
+      assert {:ok, xml} = Pealist.encode_xml(~U[0829-01-01 00:00:00.500004Z])
+      assert xml =~ "<date>0829-01-01T00:00:01Z</date>"
+
+      non_iso = %{DateTime.from_unix!(0) | calendar: NonIsoCalendar}
+
+      assert_raise ArgumentError, ~r/Calendar\.ISO/, fn ->
+        Date.from_datetime(non_iso)
+      end
     end
   end
 

@@ -93,19 +93,34 @@ defmodule Pealist.Internal.Iso8601 do
       {year, month, day} = civil_from_days(days)
 
       {:ok,
-       "#{pad_year(year)}-#{pad2(month)}-#{pad2(day)}T#{pad2(hour)}:#{pad2(minute)}:#{pad2(second)}Z"}
+       pad_year(year) <>
+         "-" <>
+         pad2(month) <>
+         "-" <>
+         pad2(day) <>
+         "T" <>
+         pad2(hour) <>
+         ":" <>
+         pad2(minute) <>
+         ":" <>
+         pad2(second) <>
+         "Z"}
     end
   end
 
   defp round_half_away(secs) when secs >= 0.0, do: trunc(:math.floor(secs + 0.5))
   defp round_half_away(secs), do: -trunc(:math.floor(-secs + 0.5))
 
-  defp pad2(n), do: n |> Integer.to_string() |> String.pad_leading(2, "0")
+  defp pad2(n) when n >= 0 and n < 10, do: "0" <> Integer.to_string(n)
+  defp pad2(n), do: Integer.to_string(n)
 
-  defp pad_year(y) when y < 0,
-    do: "-" <> (-y |> Integer.to_string() |> String.pad_leading(4, "0"))
+  defp pad_year(y) when y < 0, do: "-" <> pad4(-y)
+  defp pad_year(y), do: pad4(y)
 
-  defp pad_year(y), do: y |> Integer.to_string() |> String.pad_leading(4, "0")
+  defp pad4(n) when n < 10, do: "000" <> Integer.to_string(n)
+  defp pad4(n) when n < 100, do: "00" <> Integer.to_string(n)
+  defp pad4(n) when n < 1000, do: "0" <> Integer.to_string(n)
+  defp pad4(n), do: Integer.to_string(n)
 
   @doc """
   Parses an ISO-8601 UTC timestamp `YYYY-MM-DDTHH:MM:SS[.fff]Z` into `%Pealist.Date{}`.
@@ -113,29 +128,70 @@ defmodule Pealist.Internal.Iso8601 do
   @spec parse(String.t(), non_neg_integer()) ::
           {:ok, PDate.t()} | {:error, {:invalid_date, non_neg_integer(), String.t()}}
   def parse(input, offset \\ 0) when is_binary(input) do
-    trimmed = String.trim(input)
+    trimmed = trim_leading_ws(input)
     {neg_year, rest0} = strip_year_sign(trimmed)
 
-    with {:ok, year_nat, <<"-", r1::binary>>} <- parse_n_digits(rest0, 4),
-         {:ok, month, <<"-", r2::binary>>} <- parse_n_digits(r1, 2),
-         {:ok, day, <<sep::8, r3::binary>>} when sep in [?T, ?t] <- parse_n_digits(r2, 2),
-         {:ok, hour, <<":", r4::binary>>} <- parse_n_digits(r3, 2),
-         {:ok, minute, <<":", r5::binary>>} <- parse_n_digits(r4, 2),
-         {:ok, second, r6} <- parse_n_digits(r5, 2),
-         {:ok, frac, r7} <- parse_optional_fraction(r6),
-         true <- r7 in ["Z", "z"] do
-      year = if neg_year, do: -year_nat, else: year_nat
-      build_parsed_date(year, month, day, {hour, minute, second, frac}, offset)
-    else
-      _ -> {:error, {:invalid_date, offset, "invalid ISO-8601 UTC date: #{inspect(trimmed)}"}}
+    case parse_iso_components(rest0) do
+      {:ok, year_nat, month, day, time} ->
+        year = if neg_year, do: -year_nat, else: year_nat
+        build_parsed_date(year, month, day, time, offset)
+
+      :error ->
+        {:error, {:invalid_date, offset, "invalid ISO-8601 UTC date"}}
     end
   end
+
+  defp parse_iso_components(rest0) do
+    with {:ok, year_nat, r1} <- parse_n_digits_sep(rest0, 4, ?-),
+         {:ok, month, r2} <- parse_n_digits_sep(r1, 2, ?-),
+         {:ok, day, r3} <- parse_n_digits_t(r2, 2),
+         {:ok, hour, r4} <- parse_n_digits_sep(r3, 2, ?:),
+         {:ok, minute, r5} <- parse_n_digits_sep(r4, 2, ?:),
+         {:ok, second, r6} <- parse_n_digits(r5, 2),
+         {:ok, frac} <- parse_optional_fraction_z(r6) do
+      {:ok, year_nat, month, day, {hour, minute, second, frac}}
+    end
+  end
+
+  defp parse_n_digits_sep(bin, count, sep) do
+    case parse_n_digits(bin, count) do
+      {:ok, val, <<^sep::8, rest::binary>>} -> {:ok, val, rest}
+      _ -> :error
+    end
+  end
+
+  defp parse_n_digits_t(bin, count) do
+    case parse_n_digits(bin, count) do
+      {:ok, val, <<sep::8, rest::binary>>} when sep in [?T, ?t] -> {:ok, val, rest}
+      _ -> :error
+    end
+  end
+
+  defp parse_optional_fraction_z(bin) do
+    case parse_optional_fraction(bin) do
+      {:ok, frac, <<z::8, tail::binary>>} when z in [?Z, ?z] ->
+        if ws_only?(tail), do: {:ok, frac}, else: :error
+
+      _ ->
+        :error
+    end
+  end
+
+  defp trim_leading_ws(<<b::8, rest::binary>>) when b in [32, 9, 10, 13],
+    do: trim_leading_ws(rest)
+
+  defp trim_leading_ws(rest), do: rest
+
+  defp ws_only?(<<>>), do: true
+  defp ws_only?(<<b::8, rest::binary>>) when b in [32, 9, 10, 13], do: ws_only?(rest)
+  defp ws_only?(_), do: false
 
   defp strip_year_sign(<<"-", rest::binary>>), do: {true, rest}
   defp strip_year_sign(rest), do: {false, rest}
 
   defp build_parsed_date(_year, month, _day, _time, offset) when month < 1 or month > 12 do
-    {:error, {:invalid_date, offset, "month #{month} out of range 1..12"}}
+    {:error,
+     {:invalid_date, offset, "month " <> Integer.to_string(month) <> " out of range 1..12"}}
   end
 
   defp build_parsed_date(year, month, day, {hour, minute, second, frac}, offset) do
@@ -143,7 +199,9 @@ defmodule Pealist.Internal.Iso8601 do
 
     cond do
       day < 1 or day > max_day ->
-        {:error, {:invalid_date, offset, "day #{day} out of range 1..#{max_day}"}}
+        {:error,
+         {:invalid_date, offset,
+          "day " <> Integer.to_string(day) <> " out of range 1.." <> Integer.to_string(max_day)}}
 
       hour > 23 or minute > 59 or second > 59 ->
         {:error, {:invalid_date, offset, "time out of range"}}

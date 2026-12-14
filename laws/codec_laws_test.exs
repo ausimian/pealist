@@ -61,10 +61,6 @@ defmodule Pealist.CodecLawsTest do
     options: [maxHeartbeats: 1_000_000] do
     postlude("postlude/decode_xml")
 
-    cutoff(&XmlDecode.parse_xml_real/2)
-    cutoff(&Pealist.Internal.Base64.decode/2)
-    cutoff(&Pealist.Internal.Iso8601.parse/2)
-
     termination_suffix(&XmlDecode.parse_value/5, ~LEAN"partial_fixpoint")
     termination_suffix(&XmlDecode.parse_open/8, ~LEAN"partial_fixpoint")
     termination_suffix(&XmlDecode.parse_dict_entries/6, ~LEAN"partial_fixpoint")
@@ -86,11 +82,6 @@ defmodule Pealist.CodecLawsTest do
   laws "Pealist binary and XML encoders",
     options: [maxHeartbeats: 1_000_000] do
     postlude("postlude/encode_codec")
-
-    cutoff(&Pealist.Encoder.DateTime.to_plist/1)
-    cutoff(&Pealist.Internal.Base64.encode/1)
-    cutoff(&Pealist.Internal.Base64.encode_wrapped/3)
-    cutoff(&Pealist.Internal.Iso8601.format/1)
 
     law(encode_binary_rejects_non_bool_atom(a),
       requires: is_atom(a) and a !== true and a !== false,
