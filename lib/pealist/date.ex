@@ -3,6 +3,8 @@ defmodule Pealist.Date do
   Apple CoreFoundation timestamp (`CFAbsoluteTime`): seconds since `2001-01-01T00:00:00Z`.
   """
 
+  alias Pealist.Internal.Iso8601
+
   @apple_epoch_offset_seconds 978_307_200
 
   @enforce_keys [:seconds_since_2001]
@@ -31,10 +33,36 @@ defmodule Pealist.Date do
 
   def to_unix_seconds(%__MODULE__{seconds_since_2001: special}), do: special
 
+  @doc """
+  Converts a `Calendar.ISO` `DateTime` into a `%Pealist.Date{}` timestamp.
+
+  Raises `ArgumentError` if `dt` uses a calendar other than `Calendar.ISO`
+  (convert with `DateTime.convert!(dt, Calendar.ISO)` first).
+  """
   @spec from_datetime(DateTime.t()) :: t()
-  def from_datetime(%DateTime{} = dt) do
-    unix = DateTime.to_unix(dt, :microsecond) / 1_000_000.0
-    of_unix_seconds(unix)
+  def from_datetime(%DateTime{
+        calendar: Calendar.ISO,
+        year: year,
+        month: month,
+        day: day,
+        hour: hour,
+        minute: minute,
+        second: second,
+        microsecond: {us, _precision},
+        utc_offset: utc_offset,
+        std_offset: std_offset
+      }) do
+    days = Iso8601.days_from_civil(year, month, day)
+    unix_secs = days * 86_400 + hour * 3600 + minute * 60 + second - utc_offset - std_offset
+    apple_secs = unix_secs - @apple_epoch_offset_seconds
+    %__MODULE__{seconds_since_2001: apple_secs * 1.0 + us / 1_000_000.0}
+  end
+
+  def from_datetime(%DateTime{}) do
+    :erlang.error(%ArgumentError{
+      message:
+        "Pealist.Date.from_datetime/1 only supports Calendar.ISO DateTime structs; convert with DateTime.convert!(dt, Calendar.ISO) first"
+    })
   end
 
   @spec to_datetime(t()) :: {:ok, DateTime.t()} | {:error, atom()}
