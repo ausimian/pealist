@@ -2,6 +2,14 @@
 
 <!-- %% CHANGELOG_ENTRIES %% -->
 
+## 0.3.1 - 2026-12-14
+
+- Added `StreamData` property test suites covering recursive binary/XML round-trips, cross-format equivalence, decoder/encoder fuzzing, internal codec helpers, and macOS `plutil` differential testing.
+- Fixed XML string round-trip for carriage returns (`\r`) by escaping `\r` as `&#xD;` in `Pealist.Xml.Encode`.
+- Returned `{:error, {:invalid_utf8, binary}}` and `{:error, {:uid_out_of_range, value}}` from binary and XML encoders instead of crashing on invalid UTF-8 or silently truncating UIDs outside `0..(2^64 - 1)`.
+- Fixed ISO-8601 `0001..9999` year range bounds in `Pealist.Internal.Iso8601.format/1` to use Apple-epoch seconds (after rounding) and prevented float overflow on long fractional-second tails in `Pealist.Internal.Iso8601.parse/2`.
+- Rejected double-signed XML `<integer>` values (e.g. `++0`, `-0x-1`) and preserved byte offsets on unexpected text tokens in `Pealist.Xml.Decode`.
+
 ## 0.3.0 - 2026-12-13
 
 - Complete pure-Elixir rewrite of both `bplist00` binary and `plist 1.0` XML codecs (removes `:xmerl` dependency).
