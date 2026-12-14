@@ -182,6 +182,40 @@ defmodule PealistTest do
       assert decoded["sci"] == 150.0
     end
 
+    test "handles empty, partial-delimiter, multi-line, and unterminated XML comments, PIs, and CDATA" do
+      alias Pealist.Xml.{Lexer, Pos}
+
+      xml =
+        "<??><?pi a?b ? c?>" <>
+          "<!----><!-- a - b -- c\nline2 -->" <>
+          "<plist version=\"1.0\"><array>" <>
+          "<string><![CDATA[]]></string>" <>
+          "<string><![CDATA[a]b]]c]]></string>" <>
+          "</array></plist>"
+
+      assert {:ok, ["", "a]b]]c"]} = Pealist.decode_xml(xml)
+
+      # Byte offsets and line/col diagnostics remain accurate after skipped comments/PIs
+      assert {:ok, [{:open_tag, "plist", true, 26}]} =
+               Lexer.tokenize("<!-- line1\nline2 --><?pi?><plist/>")
+
+      assert {:error, {:xml_syntax, %Pos{byte_offset: 26, line: 2, col: 16}, _}} =
+               Lexer.tokenize("<!-- line1\nline2 --><?pi?><bad")
+
+      # Unterminated comment, PI, CDATA, and invalid UTF-8 in CDATA
+      assert {:error, {:xml_syntax, %Pos{byte_offset: 0, line: 1, col: 1}, _}} =
+               Lexer.tokenize("<!-- unterminated --")
+
+      assert {:error, {:xml_syntax, %Pos{byte_offset: 0, line: 1, col: 1}, _}} =
+               Lexer.tokenize("<?unterminated ?")
+
+      assert {:error, {:xml_syntax, %Pos{byte_offset: 0, line: 1, col: 1}, _}} =
+               Lexer.tokenize("<![CDATA[unterminated ]]")
+
+      assert {:error, {:xml_syntax, %Pos{byte_offset: 0, line: 1, col: 1}, _}} =
+               Lexer.tokenize(<<"<![CDATA[", 0xFF, "]]>">>)
+    end
+
     test "duplicate key strategies, CF$UID options, and illegal XML char rejection" do
       dup_xml =
         "<plist version=\"1.0\"><dict>" <>
