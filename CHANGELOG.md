@@ -2,6 +2,12 @@
 
 <!-- %% CHANGELOG_ENTRIES %% -->
 
+## 0.3.2 - 2026-12-14
+
+- Made `Pealist.Binary.Decode`, `Pealist.Binary.Encode`, `Pealist.Xml.Lexer`, `Pealist.Xml.Decode` (integer/container paths), and `Pealist` option builders Lynx-translatable to Lean 4 without cutoffs, backed by four new Lean 4 law suites and postlude Lake packages (`mix laws.ide`).
+- Refactored `Pealist.Xml.Lexer` to a tail-binary state machine and rewrote `Pealist.Xml.Decode.parse_xml_int/2` to trim XML 1.0 ASCII whitespace with linear digit validation and fast decimal/hex conversion.
+- Widened `Pealist.Binary.Trailer.t` `offset_int_size` and `object_ref_size` typespecs to `1..8` to match runtime trailer validation.
+
 ## 0.3.1 - 2026-12-14
 
 - Added `StreamData` property test suites covering recursive binary/XML round-trips, cross-format equivalence, decoder/encoder fuzzing, internal codec helpers, and macOS `plutil` differential testing.
