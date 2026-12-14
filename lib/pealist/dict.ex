@@ -116,7 +116,7 @@ defmodule Pealist.Dict do
       {:ok, normalized} ->
         case dict_format do
           :entries -> {:ok, normalized}
-          :map -> {:ok, Map.new(normalized)}
+          :map -> {:ok, :maps.from_list(normalized)}
         end
     end
   end

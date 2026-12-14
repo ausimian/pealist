@@ -29,10 +29,10 @@ defmodule Pealist.Binary.Decode do
     with :ok <- check_header(bytes, sz) do
       t_start = sz - @trailer_size
 
-      <<_unused::binary-size(5), sort_version::8, offset_int_size::8, object_ref_size::8,
-        num_objects::big-unsigned-integer-size(64), top_object::big-unsigned-integer-size(64),
-        offset_table_offset::big-unsigned-integer-size(64)>> =
-        binary_part(bytes, t_start, @trailer_size)
+      <<_::binary-size(t_start), _unused::binary-size(5), sort_version::8, offset_int_size::8,
+        object_ref_size::8, num_objects::big-unsigned-integer-size(64),
+        top_object::big-unsigned-integer-size(64),
+        offset_table_offset::big-unsigned-integer-size(64)>> = bytes
 
       trailer = %Trailer{
         sort_version: sort_version,
@@ -48,15 +48,16 @@ defmodule Pealist.Binary.Decode do
   end
 
   defp check_header(_bytes, sz) when sz < @min_file_size do
-    {:error, {:invalid_header, "input too small (#{sz} bytes; minimum is #{@min_file_size})"}}
+    {:error,
+     {:invalid_header,
+      "input too small (" <>
+        Integer.to_string(sz) <> " bytes; minimum is " <> Integer.to_string(@min_file_size) <> ")"}}
   end
 
-  defp check_header(bytes, _sz) do
-    if binary_part(bytes, 0, @header_size) === @magic_header do
-      :ok
-    else
-      {:error, {:invalid_header, "expected 'bplist00' header"}}
-    end
+  defp check_header(<<@magic_header, _::binary>>, _sz), do: :ok
+
+  defp check_header(_bytes, _sz) do
+    {:error, {:invalid_header, "expected 'bplist00' header"}}
   end
 
   defp validate_trailer(%Trailer{} = trailer, t_start) do
@@ -64,10 +65,14 @@ defmodule Pealist.Binary.Decode do
 
     cond do
       trailer.offset_int_size not in 1..8 ->
-        {:error, {:invalid_trailer, "invalid offsetIntSize #{trailer.offset_int_size}"}}
+        {:error,
+         {:invalid_trailer,
+          "invalid offsetIntSize " <> Integer.to_string(trailer.offset_int_size)}}
 
       trailer.object_ref_size not in 1..8 ->
-        {:error, {:invalid_trailer, "invalid objectRefSize #{trailer.object_ref_size}"}}
+        {:error,
+         {:invalid_trailer,
+          "invalid objectRefSize " <> Integer.to_string(trailer.object_ref_size)}}
 
       trailer.num_objects == 0 ->
         {:error, {:invalid_trailer, "numObjects must be > 0"}}
@@ -75,7 +80,9 @@ defmodule Pealist.Binary.Decode do
       trailer.top_object >= trailer.num_objects ->
         {:error,
          {:invalid_trailer,
-          "topObject #{trailer.top_object} >= numObjects #{trailer.num_objects}"}}
+          "topObject " <>
+            Integer.to_string(trailer.top_object) <>
+            " >= numObjects " <> Integer.to_string(trailer.num_objects)}}
 
       trailer.offset_table_offset < @header_size ->
         {:error, {:invalid_trailer, "offsetTableOffset overlaps header"}}
@@ -127,7 +134,7 @@ defmodule Pealist.Binary.Decode do
   end
 
   defp read_length(bytes, pos, 15, limit) do
-    <<hi::4, exp::4>> = binary_part(bytes, pos, 1)
+    <<_::binary-size(pos), hi::4, exp::4, _::binary>> = bytes
     read_extended_length(bytes, pos, hi, exp, limit)
   end
 
@@ -136,7 +143,9 @@ defmodule Pealist.Binary.Decode do
   end
 
   defp read_extended_length(_bytes, pos, 1, exp, _limit) when exp > 4 do
-    {:error, {:invalid_integer, pos, "extended length exponent #{exp} out of range 0..4"}}
+    {:error,
+     {:invalid_integer, pos,
+      "extended length exponent " <> Integer.to_string(exp) <> " out of range 0..4"}}
   end
 
   defp read_extended_length(bytes, pos, 1, exp, limit) do
@@ -157,7 +166,7 @@ defmodule Pealist.Binary.Decode do
   end
 
   defp validate_nonneg_length(v, pos, _next_pos) when v < 0 do
-    {:error, {:invalid_integer, pos, "negative extended length #{v}"}}
+    {:error, {:invalid_integer, pos, "negative extended length " <> Integer.to_string(v)}}
   end
 
   defp validate_nonneg_length(v, _pos, next_pos), do: {:ok, v, next_pos}
@@ -167,7 +176,8 @@ defmodule Pealist.Binary.Decode do
   end
 
   defp slice_checked(bytes, pos, len, _limit, _label) do
-    {:ok, binary_part(bytes, pos, len)}
+    <<_::binary-size(pos), slice::binary-size(len), _::binary>> = bytes
+    {:ok, slice}
   end
 
   defp read_refs(bytes, %Trailer{} = trailer, pos, count) do
@@ -176,22 +186,43 @@ defmodule Pealist.Binary.Decode do
     if pos + total_bytes > trailer.offset_table_offset do
       {:error, {:unexpected_eof, pos, "bplist00 object reference array"}}
     else
-      read_refs_loop(bytes, trailer, pos, count, [])
+      <<_::binary-size(pos), refs_bin::binary-size(total_bytes), _::binary>> = bytes
+      read_refs_loop(refs_bin, trailer.object_ref_size, trailer.num_objects, [])
     end
   end
 
-  defp read_refs_loop(_bytes, _trailer, _pos, 0, acc), do: {:ok, :lists.reverse(acc)}
+  defp read_refs_loop(<<>>, _ref_size, _num_objects, acc), do: {:ok, :lists.reverse(acc)}
 
-  defp read_refs_loop(bytes, trailer, pos, remaining, acc) do
-    ref_size = trailer.object_ref_size
-    slice = binary_part(bytes, pos, ref_size)
-    <<ref::big-unsigned-integer-size(ref_size * 8)>> = slice
+  defp read_refs_loop(<<ref::big-unsigned-integer-size(8), rest::binary>>, 1, num_objects, acc),
+    do: push_ref(ref, rest, 1, num_objects, acc)
 
-    if ref >= trailer.num_objects do
-      {:error, {:invalid_object_ref, ref, trailer.num_objects}}
-    else
-      read_refs_loop(bytes, trailer, pos + ref_size, remaining - 1, [ref | acc])
-    end
+  defp read_refs_loop(<<ref::big-unsigned-integer-size(16), rest::binary>>, 2, num_objects, acc),
+    do: push_ref(ref, rest, 2, num_objects, acc)
+
+  defp read_refs_loop(<<ref::big-unsigned-integer-size(24), rest::binary>>, 3, num_objects, acc),
+    do: push_ref(ref, rest, 3, num_objects, acc)
+
+  defp read_refs_loop(<<ref::big-unsigned-integer-size(32), rest::binary>>, 4, num_objects, acc),
+    do: push_ref(ref, rest, 4, num_objects, acc)
+
+  defp read_refs_loop(<<ref::big-unsigned-integer-size(40), rest::binary>>, 5, num_objects, acc),
+    do: push_ref(ref, rest, 5, num_objects, acc)
+
+  defp read_refs_loop(<<ref::big-unsigned-integer-size(48), rest::binary>>, 6, num_objects, acc),
+    do: push_ref(ref, rest, 6, num_objects, acc)
+
+  defp read_refs_loop(<<ref::big-unsigned-integer-size(56), rest::binary>>, 7, num_objects, acc),
+    do: push_ref(ref, rest, 7, num_objects, acc)
+
+  defp read_refs_loop(<<ref::big-unsigned-integer-size(64), rest::binary>>, 8, num_objects, acc),
+    do: push_ref(ref, rest, 8, num_objects, acc)
+
+  defp push_ref(ref, _rest, _ref_size, num_objects, _acc) when ref >= num_objects do
+    {:error, {:invalid_object_ref, ref, num_objects}}
+  end
+
+  defp push_ref(ref, rest, ref_size, num_objects, acc) do
+    read_refs_loop(rest, ref_size, num_objects, [ref | acc])
   end
 
   defp decode_object(%{opts: opts}, _depth, _active, _obj_idx, nodes_left)
@@ -204,118 +235,10 @@ defmodule Pealist.Binary.Decode do
       {:error, {:cycle_detected, obj_idx}}
     else
       with {:ok, off} <- read_object_offset(ctx.bytes, ctx.trailer, obj_idx) do
-        <<hi::4, lo::4>> = binary_part(ctx.bytes, off, 1)
+        <<_::binary-size(off), hi::4, lo::4, _::binary>> = ctx.bytes
         state = %{depth: depth, active: active, obj_idx: obj_idx, nodes: nodes_left - 1}
         decode_by_marker(hi, lo, ctx, off, state)
       end
-    end
-  end
-
-  defp decode_by_marker(0, 8, _ctx, _off, %{nodes: nodes}), do: {:ok, false, nodes}
-  defp decode_by_marker(0, 9, _ctx, _off, %{nodes: nodes}), do: {:ok, true, nodes}
-
-  defp decode_by_marker(0, 0, _ctx, off, _state),
-    do: {:error, {:unsupported_object, off, "null (0x00)"}}
-
-  defp decode_by_marker(0, 15, _ctx, off, _state),
-    do: {:error, {:unsupported_object, off, "fill (0x0F)"}}
-
-  defp decode_by_marker(0, lo, _ctx, off, _state),
-    do: {:error, {:unknown_marker, off, lo}}
-
-  defp decode_by_marker(1, lo, _ctx, off, _state) when lo > 4 do
-    {:error, {:invalid_integer, off, "integer exponent #{lo} exceeds 16-byte maximum"}}
-  end
-
-  defp decode_by_marker(1, lo, ctx, off, %{nodes: nodes}) do
-    byte_count = Bitwise.bsl(1, lo)
-
-    with {:ok, payload} <-
-           slice_checked(ctx.bytes, off + 1, byte_count, ctx.limit, "bplist00 integer payload"),
-         {:ok, v} <- Bytes.decode_plist_int(payload, byte_count) do
-      {:ok, v, nodes}
-    end
-  end
-
-  defp decode_by_marker(2, 2, ctx, off, %{nodes: nodes}) do
-    with {:ok, payload} <- slice_checked(ctx.bytes, off + 1, 4, ctx.limit, "bplist00 float32"),
-         {:ok, val} <- Bytes.decode_float32_be(payload) do
-      {:ok, val, nodes}
-    end
-  end
-
-  defp decode_by_marker(2, 3, ctx, off, %{nodes: nodes}) do
-    with {:ok, payload} <- slice_checked(ctx.bytes, off + 1, 8, ctx.limit, "bplist00 float64"),
-         {:ok, val} <- Bytes.decode_float64_be(payload) do
-      {:ok, val, nodes}
-    end
-  end
-
-  defp decode_by_marker(2, lo, _ctx, off, _state),
-    do: {:error, {:invalid_float, off, "unsupported real size exponent #{lo}"}}
-
-  defp decode_by_marker(3, 3, ctx, off, %{nodes: nodes}) do
-    with {:ok, payload} <-
-           slice_checked(ctx.bytes, off + 1, 8, ctx.limit, "bplist00 date payload"),
-         {:ok, secs} <- Bytes.decode_date_secs64_be(payload) do
-      {:ok, %Date{seconds_since_2001: secs}, nodes}
-    end
-  end
-
-  defp decode_by_marker(3, lo, _ctx, off, _state),
-    do:
-      {:error,
-       {:invalid_date, off, "expected date marker 0x33, got 0x3#{Integer.to_string(lo, 16)}"}}
-
-  defp decode_by_marker(4, lo, ctx, off, %{nodes: nodes}) do
-    with {:ok, len, data_pos} <- read_length(ctx.bytes, off + 1, lo, ctx.limit),
-         {:ok, payload} <-
-           slice_checked(ctx.bytes, data_pos, len, ctx.limit, "bplist00 data payload") do
-      {:ok, %Data{bytes: payload}, nodes}
-    end
-  end
-
-  defp decode_by_marker(5, lo, ctx, off, %{nodes: nodes}) do
-    with {:ok, len, data_pos} <- read_length(ctx.bytes, off + 1, lo, ctx.limit),
-         {:ok, payload} <-
-           slice_checked(ctx.bytes, data_pos, len, ctx.limit, "bplist00 ASCII string"),
-         {:ok, str} <- Utf16.decode_ascii(payload, data_pos) do
-      {:ok, str, nodes}
-    end
-  end
-
-  defp decode_by_marker(6, lo, ctx, off, %{nodes: nodes}) do
-    with {:ok, code_units, data_pos} <- read_length(ctx.bytes, off + 1, lo, ctx.limit),
-         {:ok, payload} <-
-           slice_checked(
-             ctx.bytes,
-             data_pos,
-             code_units * 2,
-             ctx.limit,
-             "bplist00 UTF-16BE string"
-           ),
-         {:ok, str} <- Utf16.decode_be(payload, data_pos) do
-      {:ok, str, nodes}
-    end
-  end
-
-  defp decode_by_marker(7, lo, ctx, off, %{nodes: nodes}) do
-    with {:ok, len, data_pos} <- read_length(ctx.bytes, off + 1, lo, ctx.limit),
-         {:ok, slice} <-
-           slice_checked(ctx.bytes, data_pos, len, ctx.limit, "bplist00 UTF-8 string"),
-         :ok <- validate_utf8(slice, data_pos) do
-      {:ok, slice, nodes}
-    end
-  end
-
-  defp decode_by_marker(8, lo, ctx, off, %{nodes: nodes}) do
-    byte_count = lo + 1
-
-    with {:ok, _payload} <-
-           slice_checked(ctx.bytes, off + 1, byte_count, ctx.limit, "bplist00 UID payload"),
-         {:ok, v} <- Bytes.read_uint_be(ctx.bytes, off + 1, byte_count),
-         :ok <- validate_uid(v, off + 1) do
-      {:ok, %Uid{value: v}, nodes}
     end
   end
 
@@ -328,9 +251,6 @@ defmodule Pealist.Binary.Decode do
       decode_ref_list(ctx, state.depth - 1, [state.obj_idx | state.active], refs, state.nodes, [])
     end
   end
-
-  defp decode_by_marker(12, _lo, _ctx, off, _state),
-    do: {:error, {:unsupported_object, off, "set (0xCn)"}}
 
   defp decode_by_marker(13, _lo, %{opts: opts}, _off, %{depth: 0}),
     do: {:error, {:max_depth_exceeded, opts.max_depth}}
@@ -353,11 +273,129 @@ defmodule Pealist.Binary.Decode do
     end
   end
 
-  defp decode_by_marker(hi, lo, _ctx, off, _state),
+  defp decode_by_marker(hi, lo, ctx, off, %{nodes: nodes}) do
+    decode_scalar_marker(hi, lo, ctx, off, nodes)
+  end
+
+  defp decode_scalar_marker(0, 8, _ctx, _off, nodes), do: {:ok, false, nodes}
+  defp decode_scalar_marker(0, 9, _ctx, _off, nodes), do: {:ok, true, nodes}
+
+  defp decode_scalar_marker(0, 0, _ctx, off, _nodes),
+    do: {:error, {:unsupported_object, off, "null (0x00)"}}
+
+  defp decode_scalar_marker(0, 15, _ctx, off, _nodes),
+    do: {:error, {:unsupported_object, off, "fill (0x0F)"}}
+
+  defp decode_scalar_marker(0, lo, _ctx, off, _nodes),
+    do: {:error, {:unknown_marker, off, lo}}
+
+  defp decode_scalar_marker(1, lo, _ctx, off, _nodes) when lo > 4 do
+    {:error,
+     {:invalid_integer, off,
+      "integer exponent " <> Integer.to_string(lo) <> " exceeds 16-byte maximum"}}
+  end
+
+  defp decode_scalar_marker(1, lo, ctx, off, nodes) do
+    byte_count = Bitwise.bsl(1, lo)
+
+    with {:ok, payload} <-
+           slice_checked(ctx.bytes, off + 1, byte_count, ctx.limit, "bplist00 integer payload"),
+         {:ok, v} <- Bytes.decode_plist_int(payload, byte_count) do
+      {:ok, v, nodes}
+    end
+  end
+
+  defp decode_scalar_marker(2, 2, ctx, off, nodes) do
+    with {:ok, payload} <- slice_checked(ctx.bytes, off + 1, 4, ctx.limit, "bplist00 float32"),
+         {:ok, val} <- Bytes.decode_float32_be(payload) do
+      {:ok, val, nodes}
+    end
+  end
+
+  defp decode_scalar_marker(2, 3, ctx, off, nodes) do
+    with {:ok, payload} <- slice_checked(ctx.bytes, off + 1, 8, ctx.limit, "bplist00 float64"),
+         {:ok, val} <- Bytes.decode_float64_be(payload) do
+      {:ok, val, nodes}
+    end
+  end
+
+  defp decode_scalar_marker(2, lo, _ctx, off, _nodes),
+    do:
+      {:error, {:invalid_float, off, "unsupported real size exponent " <> Integer.to_string(lo)}}
+
+  defp decode_scalar_marker(3, 3, ctx, off, nodes) do
+    with {:ok, payload} <-
+           slice_checked(ctx.bytes, off + 1, 8, ctx.limit, "bplist00 date payload"),
+         {:ok, secs} <- Bytes.decode_date_secs64_be(payload) do
+      {:ok, %Date{seconds_since_2001: secs}, nodes}
+    end
+  end
+
+  defp decode_scalar_marker(3, lo, _ctx, off, _nodes),
+    do:
+      {:error,
+       {:invalid_date, off, "expected date marker 0x33, got 0x3" <> Integer.to_string(lo, 16)}}
+
+  defp decode_scalar_marker(4, lo, ctx, off, nodes) do
+    with {:ok, len, data_pos} <- read_length(ctx.bytes, off + 1, lo, ctx.limit),
+         {:ok, payload} <-
+           slice_checked(ctx.bytes, data_pos, len, ctx.limit, "bplist00 data payload") do
+      {:ok, %Data{bytes: payload}, nodes}
+    end
+  end
+
+  defp decode_scalar_marker(5, lo, ctx, off, nodes) do
+    with {:ok, len, data_pos} <- read_length(ctx.bytes, off + 1, lo, ctx.limit),
+         {:ok, payload} <-
+           slice_checked(ctx.bytes, data_pos, len, ctx.limit, "bplist00 ASCII string"),
+         {:ok, str} <- Utf16.decode_ascii(payload, data_pos) do
+      {:ok, str, nodes}
+    end
+  end
+
+  defp decode_scalar_marker(6, lo, ctx, off, nodes) do
+    with {:ok, code_units, data_pos} <- read_length(ctx.bytes, off + 1, lo, ctx.limit),
+         {:ok, payload} <-
+           slice_checked(
+             ctx.bytes,
+             data_pos,
+             code_units * 2,
+             ctx.limit,
+             "bplist00 UTF-16BE string"
+           ),
+         {:ok, str} <- Utf16.decode_be(payload, data_pos) do
+      {:ok, str, nodes}
+    end
+  end
+
+  defp decode_scalar_marker(7, lo, ctx, off, nodes) do
+    with {:ok, len, data_pos} <- read_length(ctx.bytes, off + 1, lo, ctx.limit),
+         {:ok, slice} <-
+           slice_checked(ctx.bytes, data_pos, len, ctx.limit, "bplist00 UTF-8 string"),
+         :ok <- validate_utf8(slice, data_pos) do
+      {:ok, slice, nodes}
+    end
+  end
+
+  defp decode_scalar_marker(8, lo, ctx, off, nodes) do
+    byte_count = lo + 1
+
+    with {:ok, _payload} <-
+           slice_checked(ctx.bytes, off + 1, byte_count, ctx.limit, "bplist00 UID payload"),
+         {:ok, v} <- Bytes.read_uint_be(ctx.bytes, off + 1, byte_count),
+         :ok <- validate_uid(v, off + 1) do
+      {:ok, %Uid{value: v}, nodes}
+    end
+  end
+
+  defp decode_scalar_marker(12, _lo, _ctx, off, _nodes),
+    do: {:error, {:unsupported_object, off, "set (0xCn)"}}
+
+  defp decode_scalar_marker(hi, lo, _ctx, off, _nodes),
     do: {:error, {:unknown_marker, off, hi * 16 + lo}}
 
   defp validate_utf8(slice, data_pos) do
-    if String.valid?(slice) do
+    if Utf16.valid_utf8?(slice) do
       :ok
     else
       {:error, {:invalid_string, data_pos, "invalid UTF-8 in bplist00 UTF-8 string"}}
