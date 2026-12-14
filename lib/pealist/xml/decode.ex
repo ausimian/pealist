@@ -71,8 +71,8 @@ defmodule Pealist.Xml.Decode do
   defp ws_only?(<<b::8, rest::binary>>) when b in [32, 9, 10, 13], do: ws_only?(rest)
   defp ws_only?(_), do: false
 
-  defp skip_ws([{:text, s, _} | rest]) do
-    if ws_only?(s), do: skip_ws(rest), else: [{:text, s, 0} | rest]
+  defp skip_ws([{:text, s, off} | rest]) do
+    if ws_only?(s), do: skip_ws(rest), else: [{:text, s, off} | rest]
   end
 
   defp skip_ws(tokens), do: tokens
@@ -286,14 +286,25 @@ defmodule Pealist.Xml.Decode do
     {neg, rest} = strip_sign(s)
     {base, digits} = strip_base(rest)
 
-    case Integer.parse(digits, base) do
-      {n, ""} when byte_size(digits) > 0 ->
-        {:ok, if(neg, do: -n, else: n)}
-
-      _ ->
-        {:error, {:invalid_integer, offset, "invalid <integer>: #{inspect(s)}"}}
+    if valid_digits?(digits, base) do
+      {n, ""} = Integer.parse(digits, base)
+      {:ok, if(neg, do: -n, else: n)}
+    else
+      {:error, {:invalid_integer, offset, "invalid <integer>: #{inspect(s)}"}}
     end
   end
+
+  defp valid_digits?(<<>>, _base), do: false
+  defp valid_digits?(digits, base), do: all_digits?(digits, base)
+
+  defp all_digits?(<<>>, _base), do: true
+  defp all_digits?(<<d::8, rest::binary>>, 10) when d >= ?0 and d <= ?9, do: all_digits?(rest, 10)
+
+  defp all_digits?(<<d::8, rest::binary>>, 16)
+       when (d >= ?0 and d <= ?9) or (d >= ?a and d <= ?f) or (d >= ?A and d <= ?F),
+       do: all_digits?(rest, 16)
+
+  defp all_digits?(_other, _base), do: false
 
   defp strip_sign(<<"-", r::binary>>), do: {true, r}
   defp strip_sign(<<"+", r::binary>>), do: {false, r}

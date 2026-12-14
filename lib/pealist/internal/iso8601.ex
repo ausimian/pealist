@@ -7,6 +7,9 @@ defmodule Pealist.Internal.Iso8601 do
   alias Pealist.Date, as: PDate
 
   @apple_epoch_offset_seconds 978_307_200
+  # Apple-epoch seconds for 0001-01-01T00:00:00Z .. 9999-12-31T23:59:59Z
+  @min_iso_apple_seconds -63_113_904_000
+  @max_iso_apple_seconds 252_423_993_599
 
   @doc """
   Euclidean floor division (`ediv`) for integer `a` and positive divisor `d > 0`.
@@ -76,10 +79,11 @@ defmodule Pealist.Internal.Iso8601 do
   end
 
   def format(%PDate{seconds_since_2001: secs}) do
-    if secs < -62_135_596_800.0 or secs > 253_402_300_799.0 do
+    whole_apple = round_half_away(secs)
+
+    if whole_apple < @min_iso_apple_seconds or whole_apple > @max_iso_apple_seconds do
       {:error, {:invalid_date, secs, "date out of supported ISO-8601 range (0001..9999)"}}
     else
-      whole_apple = round_half_away(secs)
       unix_secs = whole_apple + @apple_epoch_offset_seconds
       days = ediv(unix_secs, 86_400)
       sec_of_day = unix_secs - days * 86_400
@@ -161,13 +165,20 @@ defmodule Pealist.Internal.Iso8601 do
 
   defp parse_n_digits(_bin, _count, _acc), do: :error
 
-  defp parse_optional_fraction(<<".", rest::binary>>), do: parse_frac_digits(rest, 0, 1.0, false)
+  defp parse_optional_fraction(<<".", rest::binary>>),
+    do: parse_frac_digits(rest, 0, 1.0, 0, false)
+
   defp parse_optional_fraction(other), do: {:ok, 0.0, other}
 
-  defp parse_frac_digits(<<d::8, rest::binary>>, num, scale, _seen) when d >= ?0 and d <= ?9 do
-    parse_frac_digits(rest, num * 10 + (d - ?0), scale * 10.0, true)
+  defp parse_frac_digits(<<d::8, rest::binary>>, num, scale, count, _seen)
+       when d >= ?0 and d <= ?9 do
+    if count < 18 do
+      parse_frac_digits(rest, num * 10 + (d - ?0), scale * 10.0, count + 1, true)
+    else
+      parse_frac_digits(rest, num, scale, count, true)
+    end
   end
 
-  defp parse_frac_digits(rest, num, scale, true), do: {:ok, num / scale, rest}
-  defp parse_frac_digits(_rest, _num, _scale, false), do: :error
+  defp parse_frac_digits(rest, num, scale, _count, true), do: {:ok, num / scale, rest}
+  defp parse_frac_digits(_rest, _num, _scale, _count, false), do: :error
 end
