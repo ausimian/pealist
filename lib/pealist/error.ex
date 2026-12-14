@@ -32,8 +32,10 @@ defmodule Pealist.Error do
 
   @type encode_error ::
           {:int_out_of_range, integer()}
+          | {:uid_out_of_range, integer()}
           | {:uid_not_supported_in_xml, non_neg_integer()}
           | {:invalid_date, term(), String.t()}
+          | {:invalid_utf8, binary()}
           | {:invalid_xml_char, non_neg_integer()}
           | {:too_many_objects, non_neg_integer()}
           | {:offset_overflow, non_neg_integer()}

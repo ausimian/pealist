@@ -13,6 +13,7 @@ defmodule Pealist.Xml.Encode do
   """
 
   @xml_header_compact ~s(<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd"><plist version="1.0">)
+  @pow2_64 18_446_744_073_709_551_616
 
   @spec valid_xml_char?(non_neg_integer()) :: boolean()
   def valid_xml_char?(cp) do
@@ -23,26 +24,31 @@ defmodule Pealist.Xml.Encode do
   end
 
   @spec escape_xml_text(String.t()) ::
-          {:ok, String.t()} | {:error, {:invalid_xml_char, non_neg_integer()}}
-  def escape_xml_text(s) when is_binary(s), do: escape_loop(s, [])
+          {:ok, String.t()}
+          | {:error, {:invalid_xml_char, non_neg_integer()} | {:invalid_utf8, binary()}}
+  def escape_xml_text(s) when is_binary(s), do: escape_loop(s, s, [])
 
-  defp escape_loop(<<>>, acc), do: {:ok, acc |> :lists.reverse() |> :erlang.iolist_to_binary()}
+  defp escape_loop(<<>>, _orig, acc),
+    do: {:ok, acc |> :lists.reverse() |> :erlang.iolist_to_binary()}
 
-  defp escape_loop(<<cp::utf8, rest::binary>>, acc) do
+  defp escape_loop(<<cp::utf8, rest::binary>>, orig, acc) do
     if valid_xml_char?(cp) do
       chunk =
         case cp do
           ?& -> "&amp;"
           ?< -> "&lt;"
           ?> -> "&gt;"
+          ?\r -> "&#xD;"
           _ -> <<cp::utf8>>
         end
 
-      escape_loop(rest, [chunk | acc])
+      escape_loop(rest, orig, [chunk | acc])
     else
       {:error, {:invalid_xml_char, cp}}
     end
   end
+
+  defp escape_loop(_invalid, orig, _acc), do: {:error, {:invalid_utf8, orig}}
 
   @spec encode(term(), EncodeOptions.t()) ::
           {:ok, String.t()} | {:error, Pealist.Error.encode_error()}
@@ -119,6 +125,11 @@ defmodule Pealist.Xml.Encode do
 
   defp write_plist_value(%Data{bytes: bs}, %EncodeOptions{pretty: false}, _depth, _ind, _nl) do
     {:ok, ["<data>", Base64.encode(bs), "</data>"]}
+  end
+
+  defp write_plist_value(%Uid{value: u}, _opts, _depth, _ind, _nl)
+       when not is_integer(u) or u < 0 or u >= @pow2_64 do
+    {:error, {:uid_out_of_range, u}}
   end
 
   defp write_plist_value(

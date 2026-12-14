@@ -16,6 +16,7 @@ defmodule Pealist.Binary.Encode do
 
   @magic_header "bplist00"
   @header_size 8
+  @pow2_64 18_446_744_073_709_551_616
 
   @spec encode(term(), EncodeOptions.t()) ::
           {:ok, binary()} | {:error, Pealist.Error.encode_error()}
@@ -88,8 +89,13 @@ defmodule Pealist.Binary.Encode do
     intern({:data, bs}, opts.deduplicate, objs_rev, count, table)
   end
 
-  defp flatten_value(%Uid{value: u}, opts, objs_rev, count, table) do
+  defp flatten_value(%Uid{value: u}, opts, objs_rev, count, table)
+       when is_integer(u) and u >= 0 and u < @pow2_64 do
     intern({:uid, u}, opts.deduplicate, objs_rev, count, table)
+  end
+
+  defp flatten_value(%Uid{value: u}, _opts, _objs_rev, _count, _table) do
+    {:error, {:uid_out_of_range, u}}
   end
 
   defp flatten_value(val, opts, objs_rev, count, table) when is_binary(val) do
@@ -176,16 +182,21 @@ defmodule Pealist.Binary.Encode do
   end
 
   defp encode_flat_obj({:string, s}, _ref_width) do
-    if Utf16.ascii?(s) do
-      with {:ok, hdr} <- encode_marker_len(0x50, byte_size(s)) do
-        {:ok, <<hdr::binary, s::binary>>}
-      end
-    else
-      {code_units, utf16_bytes} = Utf16.encode_be(s)
+    cond do
+      Utf16.ascii?(s) ->
+        with {:ok, hdr} <- encode_marker_len(0x50, byte_size(s)) do
+          {:ok, <<hdr::binary, s::binary>>}
+        end
 
-      with {:ok, hdr} <- encode_marker_len(0x60, code_units) do
-        {:ok, <<hdr::binary, utf16_bytes::binary>>}
-      end
+      String.valid?(s) ->
+        {code_units, utf16_bytes} = Utf16.encode_be(s)
+
+        with {:ok, hdr} <- encode_marker_len(0x60, code_units) do
+          {:ok, <<hdr::binary, utf16_bytes::binary>>}
+        end
+
+      true ->
+        {:error, {:invalid_utf8, s}}
     end
   end
 
