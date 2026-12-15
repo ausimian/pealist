@@ -98,8 +98,12 @@ defmodule Pealist.Xml.Encode do
     {:ok, [ind, "<real>", format_real(val), "</real>", nl]}
   end
 
-  defp write_plist_value(%Real{} = val, _opts, _depth, ind, nl) do
-    {:ok, [ind, "<real>", format_real(val), "</real>", nl]}
+  defp write_plist_value(%Real{value: v} = val, _opts, _depth, ind, nl) do
+    if is_float(v) or v in [:nan, :infinity, :neg_infinity] do
+      {:ok, [ind, "<real>", format_real(val), "</real>", nl]}
+    else
+      {:error, {:unsupported_value, val}}
+    end
   end
 
   defp write_plist_value(val, _opts, _depth, ind, nl) when is_binary(val) do
@@ -118,13 +122,18 @@ defmodule Pealist.Xml.Encode do
     {:ok, [ind, "<data></data>", nl]}
   end
 
-  defp write_plist_value(%Data{bytes: bs}, %EncodeOptions{pretty: true}, _depth, ind, _nl) do
-    wrapped = Base64.encode_wrapped(bs, 68, ind)
-    {:ok, [ind, "<data>\n", wrapped, "\n", ind, "</data>\n"]}
-  end
+  defp write_plist_value(%Data{bytes: bs} = val, opts, _depth, ind, _nl) do
+    cond do
+      not is_binary(bs) ->
+        {:error, {:unsupported_value, val}}
 
-  defp write_plist_value(%Data{bytes: bs}, %EncodeOptions{pretty: false}, _depth, _ind, _nl) do
-    {:ok, ["<data>", Base64.encode(bs), "</data>"]}
+      opts.pretty ->
+        wrapped = Base64.encode_wrapped(bs, 68, ind)
+        {:ok, [ind, "<data>\n", wrapped, "\n", ind, "</data>\n"]}
+
+      true ->
+        {:ok, ["<data>", Base64.encode(bs), "</data>"]}
+    end
   end
 
   defp write_plist_value(%Uid{value: u}, _opts, _depth, _ind, _nl)
@@ -173,7 +182,7 @@ defmodule Pealist.Xml.Encode do
   defp write_plist_value([], _opts, _depth, ind, nl), do: {:ok, [ind, "<array/>", nl]}
 
   defp write_plist_value(val, opts, depth, ind, nl) when is_list(val) do
-    with {:ok, items_io} <- write_array_items(val, opts, depth + 1, []) do
+    with {:ok, items_io} <- write_array_items(val, val, opts, depth + 1, []) do
       {:ok, [ind, "<array>", nl, items_io, ind, "</array>", nl]}
     end
   end
@@ -198,13 +207,16 @@ defmodule Pealist.Xml.Encode do
     end
   end
 
-  defp write_array_items([], _opts, _depth, acc), do: {:ok, :lists.reverse(acc)}
+  defp write_array_items([], _orig, _opts, _depth, acc), do: {:ok, :lists.reverse(acc)}
 
-  defp write_array_items([v | rest], opts, depth, acc) do
+  defp write_array_items([v | rest], orig, opts, depth, acc) do
     with {:ok, item_io} <- write_value(v, opts, depth) do
-      write_array_items(rest, opts, depth, [item_io | acc])
+      write_array_items(rest, orig, opts, depth, [item_io | acc])
     end
   end
+
+  defp write_array_items(_improper_tail, orig, _opts, _depth, _acc),
+    do: {:error, {:unsupported_value, orig}}
 
   defp write_dict_entries([], _opts, _depth, acc), do: {:ok, :lists.reverse(acc)}
 

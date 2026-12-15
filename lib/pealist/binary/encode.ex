@@ -74,16 +74,28 @@ defmodule Pealist.Binary.Encode do
     intern({:real, Bytes.encode_real64_be(val)}, opts.deduplicate, objs_rev, count, table)
   end
 
-  defp flatten_value(%Real{} = val, opts, objs_rev, count, table) do
-    intern({:real, Bytes.encode_real64_be(val)}, opts.deduplicate, objs_rev, count, table)
+  defp flatten_value(%Real{value: v} = val, opts, objs_rev, count, table) do
+    if is_float(v) or v in [:nan, :infinity, :neg_infinity] do
+      intern({:real, Bytes.encode_real64_be(val)}, opts.deduplicate, objs_rev, count, table)
+    else
+      {:error, {:unsupported_value, val}}
+    end
   end
 
   defp flatten_value(%Date{seconds_since_2001: secs}, opts, objs_rev, count, table) do
-    intern({:date, Bytes.encode_date_secs64_be(secs)}, opts.deduplicate, objs_rev, count, table)
+    if is_float(secs) or secs in [:infinity, :neg_infinity, :nan] do
+      intern({:date, Bytes.encode_date_secs64_be(secs)}, opts.deduplicate, objs_rev, count, table)
+    else
+      {:error, {:invalid_date, secs, "invalid date timestamp"}}
+    end
   end
 
-  defp flatten_value(%Data{bytes: bs}, opts, objs_rev, count, table) do
-    intern({:data, bs}, opts.deduplicate, objs_rev, count, table)
+  defp flatten_value(%Data{bytes: bs} = val, opts, objs_rev, count, table) do
+    if is_binary(bs) do
+      intern({:data, bs}, opts.deduplicate, objs_rev, count, table)
+    else
+      {:error, {:unsupported_value, val}}
+    end
   end
 
   defp flatten_value(%Uid{value: u}, opts, objs_rev, count, table)
@@ -100,7 +112,7 @@ defmodule Pealist.Binary.Encode do
   end
 
   defp flatten_value(val, opts, objs_rev, count, table) when is_list(val) do
-    with {:ok, refs, o1, c1, t1} <- flatten_list(val, opts, objs_rev, count, table, []) do
+    with {:ok, refs, o1, c1, t1} <- flatten_list(val, val, opts, objs_rev, count, table, []) do
       intern({:array, refs}, opts.deduplicate, o1, c1, t1)
     end
   end
@@ -118,14 +130,17 @@ defmodule Pealist.Binary.Encode do
     {:error, {:unsupported_value, val}}
   end
 
-  defp flatten_list([], _opts, objs_rev, count, table, acc),
+  defp flatten_list([], _orig, _opts, objs_rev, count, table, acc),
     do: {:ok, :lists.reverse(acc), objs_rev, count, table}
 
-  defp flatten_list([v | rest], opts, objs_rev, count, table, acc) do
+  defp flatten_list([v | rest], orig, opts, objs_rev, count, table, acc) do
     with {:ok, ref, o1, c1, t1} <- flatten(v, opts, objs_rev, count, table) do
-      flatten_list(rest, opts, o1, c1, t1, [ref | acc])
+      flatten_list(rest, orig, opts, o1, c1, t1, [ref | acc])
     end
   end
+
+  defp flatten_list(_improper_tail, orig, _opts, _objs_rev, _count, _table, _acc),
+    do: {:error, {:unsupported_value, orig}}
 
   defp flatten_entries([], _opts, objs_rev, count, table, ks, vs),
     do: {:ok, :lists.reverse(ks), :lists.reverse(vs), objs_rev, count, table}

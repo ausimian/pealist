@@ -2,7 +2,7 @@ defmodule Pealist.FuzzPropertiesTest do
   use ExUnit.Case, async: true
   use ExUnitProperties
 
-  alias Pealist.{Date, TestGenerators, Uid}
+  alias Pealist.{Data, Date, Real, TestGenerators, Uid}
   alias Pealist.Internal.Bytes
   alias Pealist.Xml.Lexer
 
@@ -197,15 +197,70 @@ defmodule Pealist.FuzzPropertiesTest do
     end
 
     property "encoders reject unsupported Elixir terms cleanly" do
+      non_list_tail =
+        StreamData.one_of([
+          StreamData.integer(),
+          StreamData.atom(:alphanumeric),
+          StreamData.string(:ascii, max_length: 8)
+        ])
+
+      improper_list =
+        StreamData.bind(
+          StreamData.list_of(StreamData.integer(), min_length: 1, max_length: 4),
+          fn elems ->
+            StreamData.map(non_list_tail, fn tail ->
+              Enum.reduce(Enum.reverse(elems), tail, &[&1 | &2])
+            end)
+          end
+        )
+
+      malformed_data =
+        StreamData.one_of([
+          StreamData.integer(),
+          StreamData.atom(:alphanumeric),
+          StreamData.list_of(StreamData.byte(), max_length: 4),
+          StreamData.constant(<<1::1>>)
+        ])
+        |> StreamData.map(&%Data{bytes: &1})
+
+      malformed_real =
+        StreamData.one_of([
+          StreamData.integer(),
+          StreamData.string(:ascii, max_length: 8),
+          StreamData.member_of([nil, :bad, :inf, :neg_inf])
+        ])
+        |> StreamData.map(&%Real{value: &1})
+
       unsupported =
         StreamData.one_of([
           StreamData.member_of([:atom, nil, :ok, self(), {1, 2}]),
-          StreamData.map(StreamData.integer(), &%{&1 => "non-string-key"})
+          StreamData.map(StreamData.integer(), &%{&1 => "non-string-key"}),
+          improper_list,
+          malformed_data,
+          malformed_real
         ])
 
-      check all(val <- unsupported) do
+      check all(
+              val <- unsupported,
+              pretty <- StreamData.boolean()
+            ) do
         assert {:error, {:unsupported_value, _}} = Pealist.encode_binary(val)
-        assert {:error, {:unsupported_value, _}} = Pealist.encode_xml(val)
+        assert {:error, {:unsupported_value, _}} = Pealist.encode_xml(val, pretty: pretty)
+      end
+    end
+
+    property "encoders reject malformed dates cleanly" do
+      malformed_secs =
+        StreamData.one_of([
+          StreamData.integer(),
+          StreamData.string(:ascii, max_length: 16),
+          StreamData.member_of([nil, :bad, :inf, {}])
+        ])
+
+      check all(secs <- malformed_secs) do
+        val = %Date{seconds_since_2001: secs}
+        assert {:error, {:invalid_date, ^secs, _}} = Pealist.encode_binary(val)
+        assert {:error, {:invalid_date, ^secs, _}} = Pealist.encode_xml(val)
       end
     end
   end
