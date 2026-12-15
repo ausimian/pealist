@@ -2,6 +2,10 @@
 
 <!-- %% CHANGELOG_ENTRIES %% -->
 
+## 0.3.5 - 2026-12-15
+
+- Fixed `Pealist.Xml.Encode` and `Pealist.Binary.Encode` to return structured `{:error, ...}` tuples instead of raising on improper lists and malformed `%Pealist.Data{}`, `%Pealist.Real{}`, and `%Pealist.Date{}` values.
+
 ## 0.3.4 - 2026-12-15
 
 - Fixed an ExDoc hidden-module reference warning in the `0.3.3` changelog entry and gated `mix docs --warnings-as-errors` in `mix precommit` and CI.
