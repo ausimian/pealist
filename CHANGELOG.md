@@ -2,6 +2,12 @@
 
 <!-- %% CHANGELOG_ENTRIES %% -->
 
+## 0.3.3 - 2026-12-15
+
+- Removed all remaining Lynx `cutoff` directives across the XML and binary plist codecs (`Pealist.Xml.Decode.parse_xml_real/2`, `Pealist.Internal.Base64`, `Pealist.Internal.Iso8601`, and `Pealist.Encoder.DateTime`) so downstream Lynx consumers can translate the full `Pealist` API to Lean 4 without cutoffs.
+- Breaking change: `Pealist.Date.from_datetime/1` (and `Pealist.Encoder` for `DateTime`) now computes timestamps directly for `Calendar.ISO` `DateTime` structs and raises `ArgumentError` for non-`Calendar.ISO` calendars; convert custom-calendar `DateTime` values with `DateTime.convert!(dt, Calendar.ISO)` before encoding.
+- Restored bulk `:binary.match/2` delimiter scanning in `Pealist.Xml.Lexer` for XML comments, processing instructions, and CDATA sections while preserving automatic Lean 4 termination proofs.
+
 ## 0.3.2 - 2026-12-14
 
 - Made `Pealist.Binary.Decode`, `Pealist.Binary.Encode`, `Pealist.Xml.Lexer`, `Pealist.Xml.Decode` (integer/container paths), and `Pealist` option builders Lynx-translatable to Lean 4 without cutoffs, backed by four new Lean 4 law suites and postlude Lake packages (`mix laws.ide`).
