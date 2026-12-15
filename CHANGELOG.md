@@ -2,6 +2,10 @@
 
 <!-- %% CHANGELOG_ENTRIES %% -->
 
+## 0.3.4 - 2026-12-15
+
+- Fixed an ExDoc hidden-module reference warning in the `0.3.3` changelog entry and gated `mix docs --warnings-as-errors` in `mix precommit` and CI.
+
 ## 0.3.3 - 2026-12-15
 
 - Removed all remaining Lynx `cutoff` directives across the XML and binary plist codecs (`Pealist.Xml.Decode.parse_xml_real/2`, `Pealist.Internal.Base64`, `Pealist.Internal.Iso8601`, and `Pealist.Encoder` for `DateTime`) so downstream Lynx consumers can translate the full `Pealist` API to Lean 4 without cutoffs.
