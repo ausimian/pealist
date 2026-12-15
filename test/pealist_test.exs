@@ -565,6 +565,52 @@ defmodule PealistTest do
         Date.from_datetime(non_iso)
       end
     end
+
+    test "encoders return structured errors for malformed plist values instead of raising" do
+      # Improper lists (top-level and nested)
+      for improper <- [[1 | 2], [1, 2 | :tail], ["a" | "b"]] do
+        assert {:error, {:unsupported_value, ^improper}} = Pealist.encode_binary(improper)
+        assert {:error, {:unsupported_value, ^improper}} = Pealist.encode_xml(improper)
+
+        assert {:error, {:unsupported_value, ^improper}} =
+                 Pealist.encode_xml(improper, pretty: false)
+
+        assert {:error, {:unsupported_value, ^improper}} =
+                 Pealist.encode_binary(%{"k" => [improper]})
+
+        assert {:error, {:unsupported_value, ^improper}} =
+                 Pealist.encode_xml(%{"k" => [improper]})
+      end
+
+      # Malformed %Pealist.Data{bytes: non_binary} (including non-byte-aligned bitstrings)
+      for bad_bytes <- [nil, 123, :bad, [1, 2], <<1::1>>] do
+        val = %Data{bytes: bad_bytes}
+        assert {:error, {:unsupported_value, ^val}} = Pealist.encode_binary(val)
+        assert {:error, {:unsupported_value, ^val}} = Pealist.encode_xml(val, pretty: true)
+        assert {:error, {:unsupported_value, ^val}} = Pealist.encode_xml(val, pretty: false)
+      end
+
+      # Malformed %Pealist.Real{value: ...}
+      for bad_real <- [1, "1.5", nil, :other, {1.0}] do
+        val = %Real{value: bad_real}
+        assert {:error, {:unsupported_value, ^val}} = Pealist.encode_binary(val)
+        assert {:error, {:unsupported_value, ^val}} = Pealist.encode_xml(val)
+      end
+
+      # Malformed %Pealist.Date{seconds_since_2001: ...}
+      for bad_secs <- [nil, 0, "2026-01-01T00:00:00Z", :bad, {}] do
+        val = %Date{seconds_since_2001: bad_secs}
+        assert {:error, {:invalid_date, ^bad_secs, _}} = Pealist.encode_binary(val)
+        assert {:error, {:invalid_date, ^bad_secs, _}} = Pealist.encode_xml(val)
+      end
+
+      # Non-finite dates remain valid in binary bplist00
+      for special <- [:nan, :infinity, :neg_infinity] do
+        val = %Date{seconds_since_2001: special}
+        assert {:ok, bin} = Pealist.encode_binary(val)
+        assert {:ok, ^val} = Pealist.decode_binary(bin)
+      end
+    end
   end
 
   describe "existing pealist fixtures" do

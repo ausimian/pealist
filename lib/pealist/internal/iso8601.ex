@@ -74,8 +74,12 @@ defmodule Pealist.Internal.Iso8601 do
   Formats a `%Pealist.Date{}` as Apple's canonical XML timestamp `YYYY-MM-DDTHH:MM:SSZ`.
   """
   @spec format(PDate.t()) :: {:ok, String.t()} | {:error, {:invalid_date, term(), String.t()}}
-  def format(%PDate{seconds_since_2001: secs}) when not is_float(secs) do
+  def format(%PDate{seconds_since_2001: secs}) when secs in [:nan, :infinity, :neg_infinity] do
     {:error, {:invalid_date, secs, "date timestamp is NaN or infinite"}}
+  end
+
+  def format(%PDate{seconds_since_2001: secs}) when not is_float(secs) do
+    {:error, {:invalid_date, secs, "invalid date timestamp"}}
   end
 
   def format(%PDate{seconds_since_2001: secs}) do
