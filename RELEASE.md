@@ -1,0 +1,1 @@
+- Fixed an ExDoc hidden-module reference warning in the `0.3.3` changelog entry and gated `mix docs --warnings-as-errors` in `mix precommit` and CI.
