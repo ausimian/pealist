@@ -23,10 +23,7 @@ jobs:
             _build
           key: mix-test-${{ runner.os }}-${{ hashFiles('.tool-versions', 'mix.lock') }}
       - run: mix deps.get
-      - run: mix format --check-formatted
-      - run: mix compile --warnings-as-errors
-      - run: mix credo --strict
-      - run: mix test
+      - run: mix precommit
       - run: mix dialyzer
 
   test-macos:
