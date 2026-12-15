@@ -1,0 +1,1 @@
+- Fixed `Pealist.Xml.Encode` and `Pealist.Binary.Encode` to return structured `{:error, ...}` tuples instead of raising on improper lists and malformed `%Pealist.Data{}`, `%Pealist.Real{}`, and `%Pealist.Date{}` values.
