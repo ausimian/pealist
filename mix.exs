@@ -44,7 +44,7 @@ defmodule Pealist.MixProject do
       {:stream_data, "~> 1.1", only: :test},
       {:credo, "~> 1.7", only: [:dev, :test], runtime: false},
       {:dialyxir, "~> 1.4", only: [:dev, :test], runtime: false},
-      {:ex_doc, ">= 0.0.0", only: :dev, runtime: false},
+      {:ex_doc, ">= 0.0.0", only: [:dev, :test], runtime: false},
       {:publisho, "~> 1.0", only: :dev, runtime: false}
     ]
   end
@@ -55,6 +55,7 @@ defmodule Pealist.MixProject do
         "compile --warnings-as-errors",
         "format --check-formatted",
         "credo --strict",
+        "docs --warnings-as-errors",
         "test"
       ],
       "test.laws": [&run_laws/1],
